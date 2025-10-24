@@ -48,4 +48,16 @@ Per eseguire lo script seguire questi passi:
 
 Lo script genera come output un file CSV. Quindi in totale vengono prodotti 6 file CSV (uno per ciascuno dei 6 modelli). Ogni file contiene 23.760 righe (una per ogni combinazione di sguardo e camera), più una riga di intestazione all’inizio. Le colonne del CSV includono gli identificatori dei landmark e le loro coordinate secondo la corrispondenza a MediaPipe. I file CSV risultanti possono essere usati per addestrare e valutare algoritmi di stima dello sguardo.
 
-N.B.: una volta inserito un manichino di CharMorph --> selezionare --> Edit Mode --> Data tab --> Shape Keys e selezionare charmorph_final
+### Inserimento nuovo manichino
+Testato con CharMorph 0.4.0
+
+Dall'addon:
+- Mettere la spunta su "Use shape keys for morphing"
+- Import character (MB-Lab male oppure MB-Lab female)
+- Modificare le misure antropometriche a piacimento oppure randomizzare
+- Sotto Rig selezionare la voce "Tweaked"
+- Sotto la sezione Finalization, alla voce Expressions selezionare l'opzione "Character"
+- Mettere la spunta su "Smooth morphing"
+- Cliccare su Finalize
+
+Una volta finalizzato e inserito il manichino nella scena, selezionarlo --> Edit Mode --> Data tab --> Shape Keys e selezionare charmorph_final
