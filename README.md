@@ -47,3 +47,5 @@ Per eseguire lo script seguire questi passi:
 ### Output
 
 Lo script genera come output un file CSV. Quindi in totale vengono prodotti 6 file CSV (uno per ciascuno dei 6 modelli). Ogni file contiene 23.760 righe (una per ogni combinazione di sguardo e camera), più una riga di intestazione all’inizio. Le colonne del CSV includono gli identificatori dei landmark e le loro coordinate secondo la corrispondenza a MediaPipe. I file CSV risultanti possono essere usati per addestrare e valutare algoritmi di stima dello sguardo.
+
+N.B.: una volta inserito un manichino di CharMorph --> selezionare --> Edit Mode --> Data tab --> Shape Keys e selezionare charmorph_final
