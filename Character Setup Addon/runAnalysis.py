@@ -40,10 +40,12 @@ group_right = "InternoOcchioDestro"
 group_left = "InternoOcchioSinistro"
 # Nome del vertex group di cui eseguire il tracking
 landmark_group_name = "LandmarksCompleto"
+'''
 # Vertice del centro dell'occhio sinistro
 eye_left_idx = 1214
 # Vertice del centro dell'occhio sinistro
 eye_right_idx = 7166
+'''
 # Span in larghezza del movimento dello sguardo
 larghezza = 0.27898
 # Span in altezza del movimento dello sguardo
@@ -141,6 +143,14 @@ def generate_dataset():
     if not obj:
         raise NameError(
             f"Character mesh '{character_name}' not found. Please check the name in the CONFIGURATION section.")
+            
+    match character_name:
+        case "mb_male":
+            eye_left_idx = 1214
+            eye_right_idx = 7166
+        case "mb_female":
+            eye_left_idx = 593
+            eye_right_idx = 6941
 
     armatureController = bpy.data.objects.get(character_rig)
     if not armatureController:

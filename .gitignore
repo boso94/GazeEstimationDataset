@@ -3,6 +3,16 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+Blend/Cau20F.blend1
+Blend/Cau20M_backup22ott.blend1
+Blend/Results/
+Blend/Results_breve.zip
+Character Setup Addon.zip
+backup addon/
+provaAddon/
+.DS_Store
+Blend/.DS_Store
+
 # C extensions
 *.so
 
