@@ -50,15 +50,6 @@ eye_right_idx = 7166
 larghezza = 0.27898
 # Span in altezza del movimento dello sguardo
 altezza = 0.2003
-# Lista di indici MediaPipe tracciati
-mediapipe_indices_list = [473, 476, 477, 474, 475, 384, 362, 
-450, 463, 393, 414, 453, 257, 445, 336, 467, 291, 339, 452, 
-255, 432, 386, 388, 385, 380, 374, 373, 390, 381, 249, 261, 
-300, 342, 327, 460, 454, 468, 469, 472, 471, 470, 168, 6, 1, 
-0, 17, 152, 157, 133, 230, 243, 173, 190, 233, 27, 225, 107, 
-247, 61, 110, 232, 25, 212, 159, 161, 158, 153, 145, 144, 163, 
-154, 7, 31, 70, 113, 98, 240, 234, 466, 263, 387, 382, 246, 33, 
-160, 155]
 # Nome dell'oggetto contiene le posizioni delle camere
 camera_positions_object = "SferaCamere"
 
@@ -148,9 +139,28 @@ def generate_dataset():
         case "mb_male":
             eye_left_idx = 1214
             eye_right_idx = 7166
+            mediapipe_indices_list = [473, 476, 477, 474, 475, 384, 362, 
+            450, 463, 398, 414, 453, 257, 445, 336, 467, 291, 339, 452, 
+            255, 432, 386, 388, 385, 380, 374, 373, 390, 381, 249, 261, 
+            300, 342, 327, 460, 454, 468, 469, 472, 471, 470, 168, 6, 1, 
+            0, 17, 152, 157, 133, 230, 243, 173, 190, 233, 27, 225, 107, 
+            247, 61, 110, 232, 25, 212, 159, 161, 158, 153, 145, 144, 163, 
+            154, 7, 31, 70, 113, 98, 240, 234, 466, 263, 387, 382, 246, 33, 
+            160, 155]
+            print(f'Male MediaPipe = {mediapipe_indices_list}')
         case "mb_female":
             eye_left_idx = 593
             eye_right_idx = 6941
+            # Lista di indici MediaPipe tracciati
+            mediapipe_indices_list = [473, 476, 477, 474, 475, 387, 
+            386, 466, 263, 362, 450, 467, 463, 398, 414, 453, 257, 
+            445, 336, 291, 300, 339, 452, 255, 432, 342, 261, 327, 
+            460, 454, 468, 469, 472, 471, 470, 168, 6, 1, 0, 17, 
+            152, 160, 159, 246, 33, 133, 230, 247, 243, 173, 190, 
+            233, 27, 225, 107, 61, 70, 110, 232, 25, 212, 113, 31, 
+            98, 240, 234, 388, 385, 373, 390, 249, 381, 382, 380, 
+            384, 374, 161, 158, 144, 163, 7, 154, 155, 153, 157, 145]
+            print(f'Female MediaPipe = {mediapipe_indices_list}')
 
     armatureController = bpy.data.objects.get(character_rig)
     if not armatureController:
