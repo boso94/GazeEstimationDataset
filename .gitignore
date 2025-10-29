@@ -10,8 +10,7 @@ Blend/Results_breve.zip
 Character Setup Addon.zip
 backup addon/
 provaAddon/
-.DS_Store
-Blend/.DS_Store
+*.DS_Store
 
 # C extensions
 *.so
