@@ -12,7 +12,7 @@ from mathutils import Vector, Quaternion
 USE_6D_REPRESENTATION = True
 
 # Set true to run a test analysis, False for a complete analysis
-USE_TESTING = True
+#USE_TESTING = True
 
 # Set True to render the images, False otherwise
 RENDER = False
@@ -26,42 +26,14 @@ output_csv_path = bpy.path.abspath(blend_path + "/CSV/dataset_gaze.csv")
 
 # --- VARIABILI --- 
 
-# Nome della mesh del manichino
-character_name = "mb_male"
-# Nome del rig del manichino
-character_rig = character_name + "_rig"
-# Nome del bone degli occhi
-controller = "eyes" 
-# Nome del bone della testa
-head_bone_name = "head"
 # Nome del vertex group dell'occhio destro
 group_right = "InternoOcchioDestro"
 # Nome del vertex group dell'occhio sinistro
 group_left = "InternoOcchioSinistro"
 # Nome del vertex group di cui eseguire il tracking
 landmark_group_name = "LandmarksCompleto"
-'''
-# Vertice del centro dell'occhio sinistro
-eye_left_idx = 1214
-# Vertice del centro dell'occhio sinistro
-eye_right_idx = 7166
-'''
-# Span in larghezza del movimento dello sguardo
-larghezza = 0.27898
-# Span in altezza del movimento dello sguardo
-altezza = 0.2003
-# Nome dell'oggetto contiene le posizioni delle camere
+# Nome dell'oggetto che contiene le posizioni delle camere
 camera_positions_object = "SferaCamere"
-
-if USE_TESTING:
-    cols = 2
-    rows = 2
-    camera_positions_group = "PosizioniCameraTest"
-else:
-    camera_positions_group = "PosizioniCamera"
-    cols = 24
-    rows = 18 
-
 
 # --- HELPER FUNCTIONS ---
 def collect_group_indices(obj, group_name):
@@ -123,10 +95,19 @@ def get_vertex_group_indexes(character, landmark_group):
 
 # --- MAIN SCRIPT LOGIC ---
 
-def generate_dataset():
+def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe):
     """Main function to generate the entire dataset."""
     scene = bpy.context.scene
     camera = scene.camera
+    
+    if USE_TESTING:
+        cols = 2
+        rows = 2
+        camera_positions_group = "PosizioniCameraTest"
+    else:
+        camera_positions_group = "PosizioniCamera"
+        cols = colonne
+        rows = righe 
 
     # --- 1. GET BLENDER OBJECTS (with safety checks) ---
     print("Step 1: Verifying objects in the scene...")
@@ -135,33 +116,6 @@ def generate_dataset():
         raise NameError(
             f"Character mesh '{character_name}' not found. Please check the name in the CONFIGURATION section.")
             
-    match character_name:
-        case "mb_male":
-            eye_left_idx = 1214
-            eye_right_idx = 7166
-            mediapipe_indices_list = [473, 476, 477, 474, 475, 384, 362, 
-            450, 463, 398, 414, 453, 257, 445, 336, 467, 291, 339, 452, 
-            255, 432, 386, 388, 385, 380, 374, 373, 390, 381, 249, 261, 
-            300, 342, 327, 460, 454, 468, 469, 472, 471, 470, 168, 6, 1, 
-            0, 17, 152, 157, 133, 230, 243, 173, 190, 233, 27, 225, 107, 
-            247, 61, 110, 232, 25, 212, 159, 161, 158, 153, 145, 144, 163, 
-            154, 7, 31, 70, 113, 98, 240, 234, 466, 263, 387, 382, 246, 33, 
-            160, 155]
-            print(f'Male MediaPipe = {mediapipe_indices_list}')
-        case "mb_female":
-            eye_left_idx = 593
-            eye_right_idx = 6941
-            # Lista di indici MediaPipe tracciati
-            mediapipe_indices_list = [473, 476, 477, 474, 475, 387, 
-            386, 466, 263, 362, 450, 467, 463, 398, 414, 453, 257, 
-            445, 336, 291, 300, 339, 452, 255, 432, 342, 261, 327, 
-            460, 454, 468, 469, 472, 471, 470, 168, 6, 1, 0, 17, 
-            152, 160, 159, 246, 33, 133, 230, 247, 243, 173, 190, 
-            233, 27, 225, 107, 61, 70, 110, 232, 25, 212, 113, 31, 
-            98, 240, 234, 388, 385, 373, 390, 249, 381, 382, 380, 
-            384, 374, 161, 158, 144, 163, 7, 154, 155, 153, 157, 145]
-            print(f'Female MediaPipe = {mediapipe_indices_list}')
-
     armatureController = bpy.data.objects.get(character_rig)
     if not armatureController:
         raise NameError(f"Controller armature '{character_rig}' not found.")
