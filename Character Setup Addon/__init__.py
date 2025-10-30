@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Character Setup",
     "author": "Thomas Agostinelli",
-    "version": (1, 2),
+    "version": (1, 3),
     "blender": (4, 3, 2),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -57,14 +57,26 @@ class CSProperties(bpy.types.PropertyGroup):
     )
 
     use_testing: bpy.props.BoolProperty(
-        name="USE_TESTING",
+        name="DEBUGGING POSES",
         description="Enable testing mode when generating dataset",
-        default=False
+        default=True
     )
 
     render: bpy.props.BoolProperty(
         name="RENDER",
         description="Enable rendering when generating dataset",
+        default=False
+    )
+    
+    pre_pose: bpy.props.BoolProperty(
+        name="PRE POSE RENDER",
+        description="Generate the renderings prior to pose (one render per camera) or after posing (one render per pose per camera)",
+        default=True
+    )
+    
+    comp_center: bpy.props.BoolProperty(
+        name="USE VERTEX GROUP EYE CENTER",
+        description="Enable using the CentroCamere Vertex Group as the camera target",
         default=False
     )
     
@@ -79,6 +91,14 @@ class CSProperties(bpy.types.PropertyGroup):
         description="Sets the number of rows into which to divide the gaze span",
         default=18,
         min=0
+    )
+    
+    randomness: bpy.props.FloatProperty(
+        name="Randomness",
+        description="Sets the amount of randomness in generating eye poses",
+        default=0.0,
+        min=0,
+        max=1
     )
 
 
@@ -214,12 +234,14 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
         try:
             # Aggiorna i parametri nel modulo
             runAnalysis.RENDER = props.render
+            runAnalysis.maxRand = props.randomness
+            runAnalysis.USE_VG_CENTER = props.comp_center
 
             # Esegue la funzione
             mediapipe = config.loadMediaPipeIndex(props.human)
             left_eye, right_eye = config.loadEyeCenter(props.human)
             char_rig, eye_rig, head_rig, lar, alt = config.loadAnalysisSetup(props.human)
-            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar, alt, props.use_testing, props.col, props.row)
+            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar, alt, props.use_testing, props.col, props.row, props.pre_pose)
 
             self.report({'INFO'}, "Dataset generation complete")
         except Exception as e:
@@ -262,8 +284,11 @@ class CS_PT_MainPanel(bpy.types.Panel):
         box_analysis.label(text="Analysis")
         box_analysis.prop(props, "col")
         box_analysis.prop(props, "row")
+        box_analysis.prop(props, "randomness")
         box_analysis.prop(props, "use_testing")
         box_analysis.prop(props, "render")
+        box_analysis.prop(props, "pre_pose")
+        box_analysis.prop(props, "comp_center")
         box_analysis.operator("cs.generate_dataset", icon='PLAY')
 
 

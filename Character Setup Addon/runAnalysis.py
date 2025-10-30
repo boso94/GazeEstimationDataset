@@ -5,6 +5,7 @@ import csv
 import os
 import time
 from mathutils import Vector, Quaternion
+import random
 
 # --- CONFIGURATION ---
 # Set to True to use the 6D representation for head pose, False for Quaternions.
@@ -16,6 +17,9 @@ USE_6D_REPRESENTATION = True
 
 # Set True to render the images, False otherwise
 RENDER = False
+
+# Set True to use CentroCamere vertex group, False to use computed pupil_center_base 
+USE_VG_CENTER = False
 
 blend_path = "//Results"
 if os.path.exists(bpy.path.abspath(blend_path)) != True:
@@ -34,6 +38,8 @@ group_left = "InternoOcchioSinistro"
 landmark_group_name = "LandmarksCompleto"
 # Nome dell'oggetto che contiene le posizioni delle camere
 camera_positions_object = "SferaCamere"
+# Max amount di randomness
+maxRand = 0.0
 
 # --- HELPER FUNCTIONS ---
 def collect_group_indices(obj, group_name):
@@ -91,11 +97,47 @@ def get_vertex_group_indexes(character, landmark_group):
                 landmark_indices.append(v.index)
     
     return landmark_indices
+    
+def get_single_vgroup_vertex_world_coords(character, vgroup):
 
+    obj = bpy.data.objects.get(character)
+
+    # Risolvi il vertex group a partire dal nome o dall'oggetto
+    if isinstance(vgroup, str):
+        if vgroup not in obj.vertex_groups:
+            raise ValueError(f"Vertex group '{vgroup}' non trovato su '{obj.name}'.")
+        vg = obj.vertex_groups[vgroup]
+    else:
+        vg = vgroup
+        # Verifica che appartenga alla mesh
+        if vg.name not in obj.vertex_groups:
+            raise ValueError(f"Il vertex group '{vg.name}' non appartiene a '{obj.name}'.")
+
+    vg_index = vg.index
+
+    # Trova gli indici dei vertici che hanno peso > 0 in questo gruppo
+    indices = [
+        v.index
+        for v in obj.data.vertices
+        if any(g.group == vg_index and g.weight > 0.0 for g in v.groups)
+    ]
+
+    if len(indices) != 1:
+        raise ValueError(
+            f"Atteso 1 vertice nel gruppo '{vg.name}', trovati {len(indices)}."
+        )
+
+    v = obj.data.vertices[indices[0]]
+    world_co = obj.matrix_world @ v.co
+    return world_co
+    
+def moveRandom(coord, ceil):
+    range = random.uniform(-ceil,ceil)
+    return coord * (1 + range)
 
 # --- MAIN SCRIPT LOGIC ---
 
-def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe):
+def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe, PRE_POSE):
     """Main function to generate the entire dataset."""
     scene = bpy.context.scene
     camera = scene.camera
@@ -149,12 +191,16 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     x_min, y_min = -larghezza / 2, -altezza / 2
     x_step = larghezza / (cols - 1) if cols > 1 else 0
     y_step = altezza / (rows - 1) if rows > 1 else 0
-    positionsEye = [(x_min + col * x_step, y_min + row * y_step, 0) for row in range(rows) for col in range(cols)]
+    #positionsEye = [(x_min + col * x_step, y_min + row * y_step, 0) for row in range(rows) for col in range(cols)]
+    positionsEye = [(moveRandom(x_min + col * x_step, maxRand), moveRandom(y_min + row * y_step, maxRand), 0) for row in range(rows) for col in range(cols)]
 
-    # Get the point for the camera to look at (center of pupils in base mesh)
-    v_left_world = obj.matrix_world @ obj.data.vertices[eye_left_idx].co
-    v_right_world = obj.matrix_world @ obj.data.vertices[eye_right_idx].co
-    pupil_center_base = (v_left_world + v_right_world) / 2
+    if not USE_VG_CENTER:
+        # Get the point for the camera to look at (center of pupils in base mesh)
+        v_left_world = obj.matrix_world @ obj.data.vertices[eye_left_idx].co
+        v_right_world = obj.matrix_world @ obj.data.vertices[eye_right_idx].co
+        pupil_center_base = (v_left_world + v_right_world) / 2
+    else:
+        pupil_center_base = get_single_vgroup_vertex_world_coords(character_name, "CentroCamere")
 
     # Get camera positions from the sphere's vertex group
     group_idx = sfera.vertex_groups[camera_positions_group].index
@@ -192,9 +238,10 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
             camera.rotation_mode = 'QUATERNION'
             camera.rotation_quaternion = direction.to_track_quat('-Z', 'Y')
             
-            if RENDER:
+            if RENDER and PRE_POSE:
                 bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/{cam_idx}.png")
                 bpy.ops.render.render(write_still=True)
+            
 
             t0 = time.perf_counter()
             buffer = []
@@ -202,6 +249,10 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
             for i, (x, y, z) in enumerate(positionsEye):
                 poseController.location = (x, y, z)
                 bpy.context.view_layer.update()
+                
+                if RENDER and not PRE_POSE:
+                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_pose{i}.png")
+                    bpy.ops.render.render(write_still=True)
 
                 depsgraph = bpy.context.evaluated_depsgraph_get()
                 obj_eval = obj.evaluated_get(depsgraph)

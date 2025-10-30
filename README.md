@@ -51,13 +51,12 @@ Lo script genera come output un file CSV. Quindi in totale vengono prodotti 6 fi
 ### Inserimento nuovo manichino
 Testato con CharMorph 0.4.0
 
-Dall'addon:
-- Mettere la spunta su "Use shape keys for morphing"
-- Import character (MB-Lab male oppure MB-Lab female)
-- Modificare le misure antropometriche a piacimento oppure randomizzare
-- Sotto Rig selezionare la voce "Tweaked"
-- Sotto la sezione Finalization, alla voce Expressions selezionare l'opzione "Character"
-- Mettere la spunta su "Smooth morphing"
+Dall'addon Charmorph:
+- Sciegliere la base "MB-Lab male" o "MB-Lab Female"
+- Cliccare "Import character"
+- Impostare a piacimento "Type", "Presets", "Age", "Mass" e "Tone" sotto la scheda "Morphing"
+- Volendo si può giocare con la scheda "Randomize" per randomizzare un po' i parametri
+- Controllare che nella scheda "Rig" sia impostata la voce "Tweaked"
+- Sotto la scheda "Finalization" impostare "Apply morphs" su "Full apply" e la voce "Expressions" su "Character"
+- Nella stessa scheda, mettere la spunta su "Smooth morphing"
 - Cliccare su Finalize
-
-Una volta finalizzato e inserito il manichino nella scena, selezionarlo --> Edit Mode --> Data tab --> Shape Keys e selezionare charmorph_final
