@@ -231,12 +231,10 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     with open(output_csv_path, mode='a', newline='') as file:
         writer = csv.writer(file, delimiter=';')
         header_written = not file_needs_header
+        
 
         for cam_idx, (v_idx, cam_position) in enumerate(vertici_gruppo):
             camera.location = cam_position
-            direction = pupil_center_base - camera.location
-            camera.rotation_mode = 'QUATERNION'
-            camera.rotation_quaternion = direction.to_track_quat('-Z', 'Y')
             
             if RENDER and PRE_POSE:
                 bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/{cam_idx}.png")

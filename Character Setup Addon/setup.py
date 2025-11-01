@@ -184,6 +184,51 @@ def get_vertex_group_indexes(character, landmark_group):
     
     return landmark_indices
     
+def set_origin_to_cursor(mesh_name: str):
+    """
+    Imposta l'origine della mesh specificata alla posizione corrente del cursore 3D.
+    """
+    # recupera l'oggetto
+    obj = bpy.data.objects.get(mesh_name)
+    if obj is None:
+        print(f"Errore: nessun oggetto trovato con nome '{mesh_name}'")
+        return
+
+    # imposta l'oggetto come attivo e selezionato
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+
+    # sposta l'origine al cursore 3D
+    bpy.ops.object.origin_set(type='ORIGIN_CURSOR', center='MEDIAN')
+    print(f"Origine di '{mesh_name}' impostata al cursore 3D.")
+    
+def set_camera_track_constraint(mesh_name, camera_name="Camera"):
+    # Controlla che esista l'oggetto mesh
+    target_obj = bpy.data.objects.get(mesh_name)
+    if target_obj is None:
+        print(f"Errore: la mesh '{mesh_name}' non esiste.")
+        return
+
+    # Controlla che esista la camera
+    camera_obj = bpy.data.objects.get(camera_name)
+    if camera_obj is None:
+        print(f"Errore: la camera '{camera_name}' non esiste.")
+        return
+
+    # Rimuove eventuali constraint To Track precedenti
+    for c in camera_obj.constraints:
+        if c.type == 'TRACK_TO':
+            camera_obj.constraints.remove(c)
+
+    # Crea un nuovo constraint To Track
+    constraint = camera_obj.constraints.new(type='TRACK_TO')
+    constraint.target = target_obj
+    constraint.track_axis = 'TRACK_NEGATIVE_Z'
+    constraint.up_axis = 'UP_Y'
+
+    print(f"Constraint 'Track To' applicato alla camera '{camera_name}' verso '{mesh_name}'.")
+
+    
 # --- FINE UTILITIES FUNCTIONS ---
 
 # --- MAIN FUNCTIONS ---
@@ -212,6 +257,8 @@ def setupCharacter(human):
         make_vertex_group(human, "ExtraOcchioSinistro", extra_occhio_sinistro_id_list)
         make_vertex_group(human, "RiferimentoVolto", riferimento_volto_id_list)
         make_vertex_group(human, "CentroCamere", centro_camere_id_list)
+        cursor_to_vertex_group_center(human, "CentroCamere")
+        set_origin_to_cursor(human)
     except Exception as e:
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
 
@@ -230,7 +277,6 @@ def createSetupSphere(human):
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
         
     try:
-        cursor_to_vertex_group_center(human, "CentroCamere")
         sphere = create_sphere_with_multiple_loopcuts( name="SferaCamere", r=1.0, scale=1.956, u_segments=32, v_segments=16, edge_indices=(10, 7), number_cuts=1)
         camera_pos_id_list, camera_pos_test_id_list = config.loadCameraIndex()
         make_vertex_group(sphere.name, "PosizioniCamera", camera_pos_id_list)
@@ -238,7 +284,7 @@ def createSetupSphere(human):
     except Exception as e:
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
 
-def setupCamera():
+def setupCamera(human):
     print("SetupCamera called")
     
     addon_dir = os.path.dirname(__file__)
@@ -252,8 +298,31 @@ def setupCamera():
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
         
     try:
+        set_camera_track_constraint(human)
         bpy.context.scene.camera.data.lens = 131
     except Exception as e:
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
+        
+def setup_point_lights():
+    # 1) Elimina tutte le luci esistenti
+    for obj in list(bpy.data.objects):
+        if obj.type == 'LIGHT':
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    # Helper per creare rapidamente una point light
+    def make_point(name, energy_w, radius_m, loc):
+        light_data = bpy.data.lights.new(name=name, type='POINT')
+        light_data.energy = float(energy_w)          # Watt
+        light_data.shadow_soft_size = float(radius_m)  # "Radius" in m (soft shadow size)
+        light_obj = bpy.data.objects.new(name, light_data)
+        bpy.context.scene.collection.objects.link(light_obj)
+        light_obj.location = loc
+        return light_obj
+
+    # 2) Crea le due luci richieste
+    l1 = make_point("Point_300W", 300.0, 1.5, (0.0, 0.0, 2.2))
+    l2 = make_point("Point_100W", 100.0, 1.5, (0.0, -0.6, 1.0))
+
+    return l1, l2
     
 # --- FINE MAIN FUNCTIONS ---

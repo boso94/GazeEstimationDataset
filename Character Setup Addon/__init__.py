@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Character Setup",
     "author": "Thomas Agostinelli",
-    "version": (1, 3),
+    "version": (1, 5),
     "blender": (4, 3, 2),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -200,12 +200,42 @@ class CS_OT_SetupCamera(bpy.types.Operator):
             return {'CANCELLED'}
             
         try:
-            setup.setupCamera()
+            human = context.scene.cs_props.human
+            setup.setupCamera(human)
             self.report({'INFO'}, "setupCamera executed")
         except Exception as e:
             self.report({'ERROR'}, f"Cannot execute setupCamera()")
         return {'FINISHED'}
+        
+class CS_OT_SetupLights(bpy.types.Operator):
+    bl_idname = "cs.setup_lights"
+    bl_label = "Setup Lights"
+    bl_description = "Run setupLights"
 
+    def execute(self, context):
+    
+        # Reimport dinamico ogni volta che si esegue il comando
+        import importlib
+        import os
+        import sys
+
+        addon_dir = os.path.dirname(__file__)
+        if addon_dir not in sys.path:
+            sys.path.append(addon_dir)
+
+        try:
+            import setup
+            importlib.reload(setup)
+        except Exception as e:
+            self.report({'ERROR'}, f"Cannot import setup: {e}")
+            return {'CANCELLED'}
+            
+        try:
+            setup.setup_point_lights()
+            self.report({'INFO'}, "setupLights executed")
+        except Exception as e:
+            self.report({'ERROR'}, f"Cannot execute setupLights()")
+        return {'FINISHED'}
 
 class CS_OT_GenerateDataset(bpy.types.Operator):
     bl_idname = "cs.generate_dataset"
@@ -278,17 +308,18 @@ class CS_PT_MainPanel(bpy.types.Panel):
         box_setup.operator("cs.setup_character", icon='USER')
         box_setup.operator("cs.create_sphere", icon='SPHERE')
         box_setup.operator("cs.setup_camera", icon='CAMERA_DATA')
+        box_setup.operator("cs.setup_lights", icon='LIGHT_DATA')
 
         # --- ANALYSIS SECTION ---
         box_analysis = layout.box()
-        box_analysis.label(text="Analysis")
+        box_analysis.label(text="Generation")
         box_analysis.prop(props, "col")
         box_analysis.prop(props, "row")
         box_analysis.prop(props, "randomness")
         box_analysis.prop(props, "use_testing")
         box_analysis.prop(props, "render")
         box_analysis.prop(props, "pre_pose")
-        box_analysis.prop(props, "comp_center")
+        #box_analysis.prop(props, "comp_center")
         box_analysis.operator("cs.generate_dataset", icon='PLAY')
 
 
@@ -301,6 +332,7 @@ classes = (
     CS_OT_SetupCharacter,
     CS_OT_CreateSphere,
     CS_OT_SetupCamera,
+    CS_OT_SetupLights,
     CS_OT_GenerateDataset,
     CS_PT_MainPanel,
 )
