@@ -6,11 +6,10 @@ Questo progetto utilizza Blender per generare un dataset sintetico per la stima 
 
 -**Gaze directions**: 432 diverse direzioni dello sguardo per soggetto.
 
--**Posizioni camera**: 55 posizioni prefissate della camera (su vertici di una semisfera intorno al soggetto).
+-**Rotazioni della testa**: .. rotazioni prefissate della testa
 
--**Combinazioni totali**: 432 * 55 = 23.760 combinazioni di sguardo-camera per soggetto.
+-**Combinazioni totali**: 432 * .. = .. combinazioni di sguardo-camera per soggetto.
 
--**Movimentazione**: lo script sposta la camera lungo vertici di una semisfera e utilizza il rig degli occhi per orientare gli occhi del modello nelle direzioni desiderate.
 
 -**Salvataggio dati**: ogni combinazione generata viene registrata in un file CSV. Ogni riga del CSV corrisponde a una configurazione unica (posizione camera + direzione sguardo), con intestazioni iniziali che identificano i landmark.
 
