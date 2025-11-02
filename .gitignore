@@ -12,6 +12,8 @@ backup addon/
 provaAddon/
 old_dataset/
 *.DS_Store
+*.zip
+prova/
 
 # C extensions
 *.so

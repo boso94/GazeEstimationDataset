@@ -299,7 +299,7 @@ def setupCamera(human):
         
     try:
         set_camera_track_constraint(human)
-        bpy.context.scene.camera.data.lens = 131
+        bpy.context.scene.camera.data.lens = 100
     except Exception as e:
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
         

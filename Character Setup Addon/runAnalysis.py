@@ -6,6 +6,7 @@ import os
 import time
 from mathutils import Vector, Quaternion
 import random
+from math import radians
 
 # --- CONFIGURATION ---
 # Set to True to use the 6D representation for head pose, False for Quaternions.
@@ -17,9 +18,6 @@ USE_6D_REPRESENTATION = True
 
 # Set True to render the images, False otherwise
 RENDER = False
-
-# Set True to use CentroCamere vertex group, False to use computed pupil_center_base 
-USE_VG_CENTER = False
 
 blend_path = "//Results"
 if os.path.exists(bpy.path.abspath(blend_path)) != True:
@@ -38,8 +36,20 @@ group_left = "InternoOcchioSinistro"
 landmark_group_name = "LandmarksCompleto"
 # Nome dell'oggetto che contiene le posizioni delle camere
 camera_positions_object = "SferaCamere"
-# Max amount di randomness
-maxRand = 0.0
+# Max amount di randomness per lo sguardo
+maxGazeRand = 0.0
+# Max amount di randomness per la testa
+maxHeadRand = 0.0
+
+# --- DATI RELATIVI A YAW E PITCH ---
+
+yaw_range = 90.0
+pitch_range = 90.0
+
+yaw_cols = 2
+pitch_cols = 2
+
+# --- FINE ---
 
 # --- HELPER FUNCTIONS ---
 def collect_group_indices(obj, group_name):
@@ -180,7 +190,9 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     poseController = armatureController.pose.bones.get(controller)
     if not poseController:
         raise NameError(f"Pose bone '{controller}' not found in armature '{character_rig}'.")
-
+    
+    headController = head_armature.pose.bones.get(head_bone_name)
+    
     if not head_armature.pose.bones.get(head_bone_name):
         raise NameError(f"Head bone '{head_bone_name}' not found in armature '{character_rig}'.")
     print("...setup complete.")
@@ -191,17 +203,18 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     x_min, y_min = -larghezza / 2, -altezza / 2
     x_step = larghezza / (cols - 1) if cols > 1 else 0
     y_step = altezza / (rows - 1) if rows > 1 else 0
-    #positionsEye = [(x_min + col * x_step, y_min + row * y_step, 0) for row in range(rows) for col in range(cols)]
-    positionsEye = [(moveRandom(x_min + col * x_step, maxRand), moveRandom(y_min + row * y_step, maxRand), 0) for row in range(rows) for col in range(cols)]
-
-    if not USE_VG_CENTER:
-        # Get the point for the camera to look at (center of pupils in base mesh)
-        v_left_world = obj.matrix_world @ obj.data.vertices[eye_left_idx].co
-        v_right_world = obj.matrix_world @ obj.data.vertices[eye_right_idx].co
-        pupil_center_base = (v_left_world + v_right_world) / 2
-    else:
-        pupil_center_base = get_single_vgroup_vertex_world_coords(character_name, "CentroCamere")
-
+    positionsEye = [(moveRandom(x_min + col * x_step, maxGazeRand), moveRandom(y_min + row * y_step, maxGazeRand), 0) for row in range(rows) for col in range(cols)]
+    
+    # --- CALCOLO ROTAZIONI TESTA
+    
+    # Calculate grid of head positions
+    yaw_min, pitch_min = -yaw_range / 2, -pitch_range / 2
+    yaw_step = yaw_range / (yaw_cols - 1) if yaw_cols > 1 else 0
+    pitch_step = pitch_range / (pitch_cols - 1) if pitch_cols > 1 else 0
+    positionsHead = [(moveRandom(yaw_min + yaw_col * yaw_step, maxHeadRand), moveRandom(pitch_min + pitch_col * pitch_step, maxHeadRand), 0) for yaw_col in range(yaw_cols) for pitch_col in range (pitch_cols)]
+    
+    # --- FINE ---
+    
     # Get camera positions from the sphere's vertex group
     group_idx = sfera.vertex_groups[camera_positions_group].index
     vertici_gruppo = [(v.index, sfera.matrix_world @ v.co) for v in sfera.data.vertices if
@@ -221,7 +234,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     print("...pre-calculation complete.")
 
     # --- 4. GENERATE DATA AND WRITE TO CSV ---
-    total_poses = len(vertici_gruppo) * len(positionsEye)
+    total_poses = len(positionsHead) * len(positionsEye)
     processed_poses = 0
     print(f"\nStep 4: Starting dataset generation... Total poses to process: {total_poses}")
 
@@ -235,12 +248,22 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
 
         for cam_idx, (v_idx, cam_position) in enumerate(vertici_gruppo):
             camera.location = cam_position
+        
+        # --- AGGIUNTO CICLO FOR TESTA ---
+        
+        for head_idx, (yaw, pitch, roll) in enumerate(positionsHead):
+            headController.rotation_mode = 'XYZ'
+            headController.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
+            bpy.context.view_layer.update()
             
+        # --- FINE ---
+        
+        # SE SI TOGLIE IL CICLO FOR DELLA TESTA, DA QUI... 
+        
             if RENDER and PRE_POSE:
-                bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/{cam_idx}.png")
+                bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}.png")
                 bpy.ops.render.render(write_still=True)
             
-
             t0 = time.perf_counter()
             buffer = []
 
@@ -249,7 +272,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 bpy.context.view_layer.update()
                 
                 if RENDER and not PRE_POSE:
-                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_pose{i}.png")
+                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}_pose{i}.png")
                     bpy.ops.render.render(write_still=True)
 
                 depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -314,7 +337,10 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
             t1 = time.perf_counter()
             progress = (processed_poses / total_poses) * 100
             print(
-                f"  Camera {cam_idx + 1}/{len(vertici_gruppo)} processed in {t1 - t0:.2f}s. Total progress: {progress:.1f}%")
+                f"  Head pose {head_idx + 1}/{len(positionsHead)} processed in {t1 - t0:.2f}s. Total progress: {progress:.1f}%")
+        # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
+        
+
 
     print(f"\n Dataset generation complete! Data saved to: {output_csv_path}")
 

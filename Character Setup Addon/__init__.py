@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Character Setup",
     "author": "Thomas Agostinelli",
-    "version": (1, 5),
+    "version": (2, 0),
     "blender": (4, 3, 2),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -74,31 +74,64 @@ class CSProperties(bpy.types.PropertyGroup):
         default=True
     )
     
-    comp_center: bpy.props.BoolProperty(
-        name="USE VERTEX GROUP EYE CENTER",
-        description="Enable using the CentroCamere Vertex Group as the camera target",
-        default=False
-    )
-    
     col: bpy.props.IntProperty(
-        name="Columns",
+        name="Gaze columns",
         description="Sets the number of columns into which to divide the gaze span",
         default=24,
         min=0
     )
+    
     row: bpy.props.IntProperty(
-        name="Rows",
+        name="Gaze rows",
         description="Sets the number of rows into which to divide the gaze span",
         default=18,
         min=0
     )
     
-    randomness: bpy.props.FloatProperty(
-        name="Randomness",
+    gaze_randomness: bpy.props.FloatProperty(
+        name="Gaze rand.",
         description="Sets the amount of randomness in generating eye poses",
         default=0.0,
         min=0,
         max=1
+    )
+    
+    head_randomness: bpy.props.FloatProperty(
+        name="Head rand.",
+        description="Sets the amount of randomness in generating head poses",
+        default=0.0,
+        min=0,
+        max=1
+    )
+    
+    yaw: bpy.props.FloatProperty(
+        name="Yaw Range",
+        description="Sets the yaw range",
+        default=90.0,
+        min=0.0,
+        max=180.0
+    )
+    
+    pitch: bpy.props.FloatProperty(
+        name="Pitch Range",
+        description="Sets the pitch range",
+        default=90.0,
+        min=0.0,
+        max=180.0
+    )
+    
+    yaw_steps: bpy.props.IntProperty(
+        name="Gaze steps",
+        description="Sets the number of yaw steps into which to divide the head rotation range",
+        default=2,
+        min=0
+    )
+    
+    pitch_steps: bpy.props.IntProperty(
+        name="Pitch steps",
+        description="Sets the number of pitch steps into which to divide the head rotation range",
+        default=2,
+        min=0
     )
 
 
@@ -264,8 +297,12 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
         try:
             # Aggiorna i parametri nel modulo
             runAnalysis.RENDER = props.render
-            runAnalysis.maxRand = props.randomness
-            runAnalysis.USE_VG_CENTER = props.comp_center
+            runAnalysis.maxGazeRand = props.gaze_randomness
+            runAnalysis.maxHeadRand = props.head_randomness
+            runAnalysis.yaw_range = props.yaw
+            runAnalysis.pitch_range = props.pitch
+            runAnalysis.yaw_cols = props.yaw_steps
+            runAnalysis.pitch_cols = props.pitch_steps
 
             # Esegue la funzione
             mediapipe = config.loadMediaPipeIndex(props.human)
@@ -315,11 +352,15 @@ class CS_PT_MainPanel(bpy.types.Panel):
         box_analysis.label(text="Generation")
         box_analysis.prop(props, "col")
         box_analysis.prop(props, "row")
-        box_analysis.prop(props, "randomness")
+        box_analysis.prop(props, "gaze_randomness")
+        box_analysis.prop(props, "yaw")
+        box_analysis.prop(props, "yaw_steps")
+        box_analysis.prop(props, "pitch")
+        box_analysis.prop(props, "pitch_steps")
+        box_analysis.prop(props, "head_randomness")
         box_analysis.prop(props, "use_testing")
         box_analysis.prop(props, "render")
         box_analysis.prop(props, "pre_pose")
-        #box_analysis.prop(props, "comp_center")
         box_analysis.operator("cs.generate_dataset", icon='PLAY')
 
 
