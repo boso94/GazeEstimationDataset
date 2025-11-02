@@ -11,7 +11,9 @@ Character Setup Addon.zip
 backup addon/
 provaAddon/
 old_dataset/
-*.DS_Store
+.DS_Store
+*.zip
+prova/
 
 # C extensions
 *.so
