@@ -301,6 +301,14 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 render = scene.render
                 width = render.resolution_x * render.resolution_percentage / 100
                 height = render.resolution_y * render.resolution_percentage / 100
+
+                # --- Get camera intrinsic matrix K ---
+                K = camera.calc_matrix_camera(depsgraph, x=width, y=height)
+                fx = K[0][0]
+                fy = K[1][1]
+                cx = K[0][2]
+                cy = K[1][2]
+
                 landmark_data = []
                 for vi in landmark_indices_base:
                     world_coord = obj_eval.matrix_world @ mesh_eval.vertices[vi].co
@@ -312,10 +320,14 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 # Build the data row for the CSV
                 data_row = [f"{gaze_cam_space.x:.6f}", f"{gaze_cam_space.y:.6f}", f"{gaze_cam_space.z:.6f}"]
 
-                if head_tvec: #add translation vector to data row
+                # Add translation vector to data row
+                if head_tvec:
                     data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
                 else:
                     data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
+
+                # Add camera intrinsics to data row
+                data_row.extend([f"{width}", f"{height}", f"{fx:.6f}", f"{fy:.6f}", f"{cx:.6f}", f"{cy:.6f}"])
 
                 if USE_MAT_REPRESENTATION:
                     data_row.extend([f"{val:.6f}" for val in head_mat])
@@ -327,7 +339,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     data_row.extend([f"{lm_row[1]:.3f}", f"{lm_row[2]:.3f}"])
 
                 if not header_written:
-                    headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z']
+                    headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z','width','height','fx','fy','cx','cy']
                     if USE_MAT_REPRESENTATION:
                         headers.extend([f'head_mat_{i}' for i in range(1, 10)])
                     else:
