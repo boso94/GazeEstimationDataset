@@ -315,7 +315,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 if head_tvec: #add translation vector to data row
                     data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
                 else:
-                    data_row.extend(["0.0", "0.0", "0.0"])  # Add placeholders if tvec is None
+                    data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
 
                 if USE_MAT_REPRESENTATION:
                     data_row.extend([f"{val:.6f}" for val in head_mat])
