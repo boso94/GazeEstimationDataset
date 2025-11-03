@@ -318,7 +318,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     data_row.extend(["0.0", "0.0", "0.0"])  # Add placeholders if tvec is None
 
                 if USE_MAT_REPRESENTATION:
-                    data_row.extend([f"{val:.6f}" for val in head_6d])
+                    data_row.extend([f"{val:.6f}" for val in head_mat])
                 else:
                     data_row.extend(
                         [f"{head_quat.w:.6f}", f"{head_quat.x:.6f}", f"{head_quat.y:.6f}", f"{head_quat.z:.6f}"])
@@ -329,7 +329,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 if not header_written:
                     headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z']
                     if USE_MAT_REPRESENTATION:
-                        headers.extend([f'head_6d_{i}' for i in range(1, 10)])
+                        headers.extend([f'head_mat_{i}' for i in range(1, 10)])
                     else:
                         headers.extend(['head_qw', 'head_qx', 'head_qy', 'head_qz'])
                     for blender_idx in landmark_indices_base:
