@@ -9,9 +9,9 @@ import random
 from math import radians
 
 # --- CONFIGURATION ---
-# Set to True to use the 6D representation for head pose, False for Quaternions.
-# 6D is often better for neural networks.
-USE_6D_REPRESENTATION = True
+# Set to True to use the MATRIX representation for head pose, False for Quaternions.
+# MATRIX representation is often better for neural networks.
+USE_MAT_REPRESENTATION = True
 
 # Set true to run a test analysis, False for a complete analysis
 #USE_TESTING = True
@@ -71,12 +71,12 @@ def compute_group_center_world(obj_eval, mesh_eval, indices):
 def get_head_pose_relative_to_camera(camera, armature, bone_name):
     """
     Calculates the head's rotation relative to the camera.
-    Returns both the normalized quaternion and the 6D representation.
+    Returns both the normalized quaternion and the 9D representation.
     """
     bone = armature.pose.bones.get(bone_name)
     if not bone:
         # This check is now also done at the start of the script
-        return None, None
+        return None, None, None
 
     # Calculate the bone's transformation matrix in camera space
     bone_world_matrix = armature.matrix_world @ bone.matrix
@@ -88,12 +88,14 @@ def get_head_pose_relative_to_camera(camera, armature, bone_name):
     if q.w < 0:
         q = -q
 
-    # --- Extract 6D Representation ---
-    # The 6D representation is the first two columns of the rotation matrix
+    # --- Extract rotation matrix---
     rot_matrix = bone_in_camera_space.to_3x3()
-    representation_6d = list(rot_matrix.col[0]) + list(rot_matrix.col[1])
+    representation_9d = list(rot_matrix.col[0]) + list(rot_matrix.col[1]) + list(rot_matrix.col[2])
 
-    return q, representation_6d
+    # --- Extract translation vector---
+    tvec = bone_in_camera_space.to_translation()
+
+    return q, representation_9d, tvec
 
 def get_vertex_group_indexes(character, landmark_group):
     
@@ -293,7 +295,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 gaze_cam_space = (camera.matrix_world.inverted().to_3x3() @ average_gaze_vector).normalized()
 
                 # Get head pose
-                head_quat, head_6d = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
+                head_quat, head_mat, head_tvec = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
 
                 # Project landmarks to 2D
                 render = scene.render
@@ -309,7 +311,13 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
 
                 # Build the data row for the CSV
                 data_row = [f"{gaze_cam_space.x:.6f}", f"{gaze_cam_space.y:.6f}", f"{gaze_cam_space.z:.6f}"]
-                if USE_6D_REPRESENTATION:
+
+                if head_tvec: #add translation vector to data row
+                    data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
+                else:
+                    data_row.extend(["0.0", "0.0", "0.0"])  # Add placeholders if tvec is None
+
+                if USE_MAT_REPRESENTATION:
                     data_row.extend([f"{val:.6f}" for val in head_6d])
                 else:
                     data_row.extend(
@@ -319,9 +327,9 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     data_row.extend([f"{lm_row[1]:.3f}", f"{lm_row[2]:.3f}"])
 
                 if not header_written:
-                    headers = ['gaze_x', 'gaze_y', 'gaze_z']
-                    if USE_6D_REPRESENTATION:
-                        headers.extend([f'head_6d_{i}' for i in range(1, 7)])
+                    headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z']
+                    if USE_MAT_REPRESENTATION:
+                        headers.extend([f'head_6d_{i}' for i in range(1, 10)])
                     else:
                         headers.extend(['head_qw', 'head_qx', 'head_qy', 'head_qz'])
                     for blender_idx in landmark_indices_base:
