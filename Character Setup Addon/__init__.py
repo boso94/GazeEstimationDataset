@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Character Setup",
     "author": "Thomas Agostinelli",
-    "version": (2, 0),
+    "version": (2, 2),
     "blender": (4, 3, 2),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -57,19 +57,19 @@ class CSProperties(bpy.types.PropertyGroup):
     )
 
     use_testing: bpy.props.BoolProperty(
-        name="DEBUGGING POSES",
+        name="Fixed camera",
         description="Enable testing mode when generating dataset",
         default=True
     )
 
     render: bpy.props.BoolProperty(
-        name="RENDER",
+        name="Render",
         description="Enable rendering when generating dataset",
         default=False
     )
     
     pre_pose: bpy.props.BoolProperty(
-        name="PRE POSE RENDER",
+        name="Pre-pose Rendering",
         description="Generate the renderings prior to pose (one render per camera) or after posing (one render per pose per camera)",
         default=True
     )

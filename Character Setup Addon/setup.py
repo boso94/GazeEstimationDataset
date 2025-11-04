@@ -280,7 +280,7 @@ def createSetupSphere(human):
         sphere = create_sphere_with_multiple_loopcuts( name="SferaCamere", r=1.0, scale=1.956, u_segments=32, v_segments=16, edge_indices=(10, 7), number_cuts=1)
         camera_pos_id_list, camera_pos_test_id_list = config.loadCameraIndex()
         make_vertex_group(sphere.name, "PosizioniCamera", camera_pos_id_list)
-        make_vertex_group(sphere.name, "PosizioniCameraTest", camera_pos_test_id_list)
+        make_vertex_group(sphere.name, "FixedCamera", camera_pos_test_id_list)
     except Exception as e:
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
 
