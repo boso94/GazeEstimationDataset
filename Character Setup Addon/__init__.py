@@ -107,7 +107,7 @@ class CSProperties(bpy.types.PropertyGroup):
     yaw: bpy.props.FloatProperty(
         name="Yaw Range",
         description="Sets the yaw range",
-        default=90.0,
+        default=80.0,
         min=0.0,
         max=180.0
     )
@@ -115,7 +115,7 @@ class CSProperties(bpy.types.PropertyGroup):
     pitch: bpy.props.FloatProperty(
         name="Pitch Range",
         description="Sets the pitch range",
-        default=90.0,
+        default=80.0,
         min=0.0,
         max=180.0
     )
@@ -123,14 +123,14 @@ class CSProperties(bpy.types.PropertyGroup):
     yaw_steps: bpy.props.IntProperty(
         name="Gaze steps",
         description="Sets the number of yaw steps into which to divide the head rotation range",
-        default=2,
+        default=10,
         min=0
     )
     
     pitch_steps: bpy.props.IntProperty(
         name="Pitch steps",
         description="Sets the number of pitch steps into which to divide the head rotation range",
-        default=2,
+        default=10,
         min=0
     )
 

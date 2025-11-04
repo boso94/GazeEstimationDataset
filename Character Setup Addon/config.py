@@ -77,6 +77,6 @@ def loadAnalysisSetup(name):
             return character_rig, controller, head_bone_name, larghezza, altezza
             
 def loadCameraIndex():
-    camera_pos_id_list = [92, 95, 98, 126, 129, 132, 154, 155, 160, 163, 166, 188, 189, 194, 197, 200, 222, 223, 228, 231, 234, 256, 257, 262, 265, 268, 290, 291, 296, 299, 302, 324, 325, 330, 333, 336, 359, 364, 367, 370, 375, 393, 398, 401, 404, 409, 427, 432, 435, 438, 443, 461, 477, 495, 511]
+    camera_pos_id_list = [194, 197, 200, 228, 231, 234, 256, 257, 262, 265, 268, 290, 291, 296, 299, 302, 324, 325, 330, 333, 336, 359, 375, 393, 409]
     camera_pos_test_id_list = [265]
     return camera_pos_id_list, camera_pos_test_id_list
