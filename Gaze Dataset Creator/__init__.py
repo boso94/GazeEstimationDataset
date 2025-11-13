@@ -1,7 +1,7 @@
 bl_info = {
-    "name": "Character Setup",
+    "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (2, 2),
+    "version": (2, 3),
     "blender": (4, 3, 2),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -121,7 +121,7 @@ class CSProperties(bpy.types.PropertyGroup):
     )
     
     yaw_steps: bpy.props.IntProperty(
-        name="Gaze steps",
+        name="Yaw steps",
         description="Sets the number of yaw steps into which to divide the head rotation range",
         default=10,
         min=0
@@ -323,11 +323,11 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
 # ------------------------------------------------------------------------
 
 class CS_PT_MainPanel(bpy.types.Panel):
-    bl_label = "Character Setup"
+    bl_label = "Gaze Dataset Creator"
     bl_idname = "CS_PT_main_panel"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "Character Setup"
+    bl_category = "Gaze Dataset Creato"
 
     def draw(self, context):
         layout = self.layout
