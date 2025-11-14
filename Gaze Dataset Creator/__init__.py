@@ -366,16 +366,28 @@ class CS_PT_MainPanel(bpy.types.Panel):
         box_analysis.label(text="Generation")
         box_analysis.prop(props, "col")
         box_analysis.prop(props, "row")
+        
         box_analysis.prop(props, "gaze_uniform_sampling")
-        box_analysis.prop(props, "gaze_randomness")
+        
+        row_gaze_rand = box_analysis.row()
+        row_gaze_rand.enabled = not props.gaze_uniform_sampling
+        row_gaze_rand.prop(props, "gaze_randomness")
+        
+        #box_analysis.prop(props, "gaze_randomness")
         box_analysis.prop(props, "yaw")
         box_analysis.prop(props, "yaw_steps")
         box_analysis.prop(props, "pitch")
         box_analysis.prop(props, "pitch_steps")
         box_analysis.prop(props, "head_randomness")
         box_analysis.prop(props, "use_testing")
+        
         box_analysis.prop(props, "render")
-        box_analysis.prop(props, "pre_pose")
+        
+        row_pre_pose = box_analysis.row()
+        row_pre_pose.enabled = props.render
+        row_pre_pose.prop(props, "pre_pose")
+        
+        #box_analysis.prop(props, "pre_pose")
         box_analysis.operator("cs.generate_dataset", icon='PLAY')
 
 
