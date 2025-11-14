@@ -149,15 +149,15 @@ def moveRandom(coord, ceil):
 
 # --- MAIN SCRIPT LOGIC ---
 
-def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe, PRE_POSE):
+def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe, PRE_POSE,gaze_uniform_sampling):
     """Main function to generate the entire dataset."""
     scene = bpy.context.scene
     camera = scene.camera
     
     if USE_TESTING:
-        cols = 2
-        rows = 2
-        camera_positions_group = "PosizioniCameraTest"
+        cols = colonne
+        rows = righe
+        camera_positions_group = "FixedCamera"
     else:
         camera_positions_group = "PosizioniCamera"
         cols = colonne
@@ -199,21 +199,20 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
         raise NameError(f"Head bone '{head_bone_name}' not found in armature '{character_rig}'.")
     print("...setup complete.")
 
-    # --- 3. PRE-CALCULATE DATA ---
-    print("Step 3: Pre-calculating indices and positions...")
+    # --- 3. PRE-CALCULATE DATA --- # BLOCCO INSERITO ALL'INTERNO DEL LOOP
+    #print("Step 3: Pre-calculating indices and positions...")
     # Calculate grid of eye positions
-    x_min, y_min = -larghezza / 2, -altezza / 2
-    x_step = larghezza / (cols - 1) if cols > 1 else 0
-    y_step = altezza / (rows - 1) if rows > 1 else 0
-    positionsEye = [(moveRandom(x_min + col * x_step, maxGazeRand), moveRandom(y_min + row * y_step, maxGazeRand), 0) for row in range(rows) for col in range(cols)]
+    #x_min, y_min = -larghezza / 2, -altezza / 2
+    #x_step = larghezza / (cols - 1) if cols > 1 else 0
+    #y_step = altezza / (rows - 1) if rows > 1 else 0
+    #positionsEye = [(moveRandom(x_min + col * x_step, maxGazeRand), moveRandom(y_min + row * y_step, maxGazeRand), 0) for row in range(rows) for col in range(cols)]
     
     # --- CALCOLO ROTAZIONI TESTA
-    
     # Calculate grid of head positions
-    yaw_min, pitch_min = -yaw_range / 2, -pitch_range / 2
-    yaw_step = yaw_range / (yaw_cols - 1) if yaw_cols > 1 else 0
-    pitch_step = pitch_range / (pitch_cols - 1) if pitch_cols > 1 else 0
-    positionsHead = [(moveRandom(yaw_min + yaw_col * yaw_step, maxHeadRand), moveRandom(pitch_min + pitch_col * pitch_step, maxHeadRand), 0) for yaw_col in range(yaw_cols) for pitch_col in range (pitch_cols)]
+    #yaw_min, pitch_min = -yaw_range / 2, -pitch_range / 2
+    #yaw_step = yaw_range / (yaw_cols - 1) if yaw_cols > 1 else 0
+    #pitch_step = pitch_range / (pitch_cols - 1) if pitch_cols > 1 else 0
+    #positionsHead = [(moveRandom(yaw_min + yaw_col * yaw_step, maxHeadRand), moveRandom(pitch_min + pitch_col * pitch_step, maxHeadRand), 0) for yaw_col in range(yaw_cols) for pitch_col in range (pitch_cols)]
     
     # --- FINE ---
     
@@ -236,7 +235,10 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     print("...pre-calculation complete.")
 
     # --- 4. GENERATE DATA AND WRITE TO CSV ---
-    total_poses = len(positionsHead) * len(positionsEye)
+    # Calculate total poses based on gaze samples * head poses
+    total_gaze_samples = cols * rows
+    total_head_positions = yaw_cols*pitch_cols
+    total_poses = total_head_positions * total_gaze_samples
     processed_poses = 0
     print(f"\nStep 4: Starting dataset generation... Total poses to process: {total_poses}")
 
@@ -251,116 +253,135 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
         for cam_idx, (v_idx, cam_position) in enumerate(vertici_gruppo):
             camera.location = cam_position
         
-        # --- AGGIUNTO CICLO FOR TESTA ---
-        
-        for head_idx, (yaw, pitch, roll) in enumerate(positionsHead):
-            headController.rotation_mode = 'XYZ'
-            headController.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
-            bpy.context.view_layer.update()
-            
-        # --- FINE ---
-        
-        # SE SI TOGLIE IL CICLO FOR DELLA TESTA, DA QUI... 
-        
-            if RENDER and PRE_POSE:
-                bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}.png")
-                bpy.ops.render.render(write_still=True)
-            
-            t0 = time.perf_counter()
-            buffer = []
-
-            for i, (x, y, z) in enumerate(positionsEye):
-                poseController.location = (x, y, z)
+            # --- AGGIUNTO CICLO FOR TESTA ---
+            # Calculate grid of head positions for this camera position
+            yaw_min, pitch_min = -yaw_range / 2, -pitch_range / 2
+            yaw_step = yaw_range / (yaw_cols - 1) if yaw_cols > 1 else 0
+            pitch_step = pitch_range / (pitch_cols - 1) if pitch_cols > 1 else 0
+            positionsHead = [(moveRandom(yaw_min + yaw_col * yaw_step, maxHeadRand),
+                              moveRandom(pitch_min + pitch_col * pitch_step, maxHeadRand), 0) for yaw_col in range(yaw_cols)
+                             for pitch_col in range(pitch_cols)]
+            for head_idx, (yaw, pitch, roll) in enumerate(positionsHead):
+                headController.rotation_mode = 'XYZ'
+                headController.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
                 bpy.context.view_layer.update()
-                
-                if RENDER and not PRE_POSE:
-                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}_pose{i}.png")
+
+                x_min, y_min = -larghezza / 2, -altezza / 2
+                if gaze_uniform_sampling:
+                    # NEW LOGIC: Uniform random sampling
+                    # We use cols * rows as the total number of random samples to generate.
+                    positionsEye = []
+
+                    for _ in range(total_gaze_samples):
+                        random_x = random.uniform(x_min, x_min + larghezza)  # Range is [-larghezza/2, larghezza/2]
+                        random_y = random.uniform(y_min, y_min + altezza)  # Range is [-altezza/2, altezza/2]
+                        positionsEye.append((random_x, random_y, 0))
+                else:
+                    # DEFAULT LOGIC: Grid-based sampling with randomness
+                    x_step = larghezza / (cols - 1) if cols > 1 else 0
+                    y_step = altezza / (rows - 1) if rows > 1 else 0
+                    positionsEye = [(moveRandom(x_min + col * x_step, maxGazeRand), moveRandom(y_min + row * y_step, maxGazeRand), 0) for row in range(rows) for col in range(cols)]
+
+            # --- FINE ---
+        
+            # SE SI TOGLIE IL CICLO FOR DELLA TESTA, DA QUI...
+
+                if RENDER and PRE_POSE:
+                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}.png")
                     bpy.ops.render.render(write_still=True)
 
-                depsgraph = bpy.context.evaluated_depsgraph_get()
-                obj_eval = obj.evaluated_get(depsgraph)
-                mesh_eval = obj_eval.data
+                t0 = time.perf_counter()
+                buffer = []
 
-                # Calculate gaze vector in camera space
-                right_eye_pupil = obj_eval.matrix_world @ mesh_eval.vertices[eye_right_idx].co
-                left_eye_pupil = obj_eval.matrix_world @ mesh_eval.vertices[eye_left_idx].co
-                right_eye_center = compute_group_center_world(obj_eval, mesh_eval, right_eye_center_indices_base)
-                left_eye_center = compute_group_center_world(obj_eval, mesh_eval, left_eye_center_indices_base)
+                for i, (x, y, z) in enumerate(positionsEye): # The 'positionsEye' list now contains either grid-based or uniform random positions
+                    poseController.location = (x, y, z)
+                    bpy.context.view_layer.update()
 
-                right_gaze_vector = (right_eye_pupil - right_eye_center).normalized() if right_eye_center else Vector(
-                    (0, 0, 1))
-                left_gaze_vector = (left_eye_pupil - left_eye_center).normalized() if left_eye_center else Vector(
-                    (0, 0, 1))
-                average_gaze_vector = ((right_gaze_vector + left_gaze_vector) * 0.5).normalized()
-                gaze_cam_space = (camera.matrix_world.inverted().to_3x3() @ average_gaze_vector).normalized()
+                    if RENDER and not PRE_POSE:
+                        bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}_pose{i}.png")
+                        bpy.ops.render.render(write_still=True)
 
-                # Get head pose
-                head_quat, head_mat, head_tvec = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
+                    depsgraph = bpy.context.evaluated_depsgraph_get()
+                    obj_eval = obj.evaluated_get(depsgraph)
+                    mesh_eval = obj_eval.data
 
-                # Project landmarks to 2D
-                render = scene.render
-                width = render.resolution_x * render.resolution_percentage / 100
-                height = render.resolution_y * render.resolution_percentage / 100
+                    # Calculate gaze vector in camera space
+                    right_eye_pupil = obj_eval.matrix_world @ mesh_eval.vertices[eye_right_idx].co
+                    left_eye_pupil = obj_eval.matrix_world @ mesh_eval.vertices[eye_left_idx].co
+                    right_eye_center = compute_group_center_world(obj_eval, mesh_eval, right_eye_center_indices_base)
+                    left_eye_center = compute_group_center_world(obj_eval, mesh_eval, left_eye_center_indices_base)
 
-                # --- Get camera intrinsic matrix K ---
-                K = camera.calc_matrix_camera(depsgraph, x=width, y=height)
-                fx = K[0][0]
-                fy = K[1][1]
-                cx = K[0][2]
-                cy = K[1][2]
+                    right_gaze_vector = (right_eye_pupil - right_eye_center).normalized() if right_eye_center else Vector(
+                        (0, 0, 1))
+                    left_gaze_vector = (left_eye_pupil - left_eye_center).normalized() if left_eye_center else Vector(
+                        (0, 0, 1))
+                    average_gaze_vector = ((right_gaze_vector + left_gaze_vector) * 0.5).normalized()
+                    gaze_cam_space = (camera.matrix_world.inverted().to_3x3() @ average_gaze_vector).normalized()
 
-                landmark_data = []
-                for vi in landmark_indices_base:
-                    world_coord = obj_eval.matrix_world @ mesh_eval.vertices[vi].co
-                    projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
-                    pixel_x = projected.x * width
-                    pixel_y = (1 - projected.y) * height
-                    landmark_data.append([vi, pixel_x, pixel_y])
+                    # Get head pose
+                    head_quat, head_mat, head_tvec = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
 
-                # Build the data row for the CSV
-                data_row = [f"{gaze_cam_space.x:.6f}", f"{gaze_cam_space.y:.6f}", f"{gaze_cam_space.z:.6f}"]
+                    # Project landmarks to 2D
+                    render = scene.render
+                    width = render.resolution_x * render.resolution_percentage / 100
+                    height = render.resolution_y * render.resolution_percentage / 100
 
-                # Add translation vector to data row
-                if head_tvec:
-                    data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
-                else:
-                    data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
+                    # --- Get camera intrinsic matrix K ---
+                    #K = camera.calc_matrix_camera(depsgraph, x=width, y=height)
+                    #fx = K[0][0]
+                    #fy = K[1][1]
+                    #cx = K[0][2]
+                    #cy = K[1][2]
 
-                # Add camera intrinsics to data row
-                data_row.extend([f"{width}", f"{height}", f"{fx:.6f}", f"{fy:.6f}", f"{cx:.6f}", f"{cy:.6f}"])
+                    landmark_data = []
+                    for vi in landmark_indices_base:
+                        world_coord = obj_eval.matrix_world @ mesh_eval.vertices[vi].co
+                        projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
+                        pixel_x = projected.x * width
+                        pixel_y = (1 - projected.y) * height
+                        landmark_data.append([vi, pixel_x, pixel_y])
 
-                if USE_MAT_REPRESENTATION:
-                    data_row.extend([f"{val:.6f}" for val in head_mat])
-                else:
-                    data_row.extend(
-                        [f"{head_quat.w:.6f}", f"{head_quat.x:.6f}", f"{head_quat.y:.6f}", f"{head_quat.z:.6f}"])
+                    # Build the data row for the CSV
+                    data_row = [f"{gaze_cam_space.x:.6f}", f"{gaze_cam_space.y:.6f}", f"{gaze_cam_space.z:.6f}"]
 
-                for lm_row in landmark_data:
-                    data_row.extend([f"{lm_row[1]:.3f}", f"{lm_row[2]:.3f}"])
-
-                if not header_written:
-                    headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z','width','height','fx','fy','cx','cy']
-                    if USE_MAT_REPRESENTATION:
-                        headers.extend([f'head_mat_{i}' for i in range(1, 10)])
+                    if head_tvec:  # Add translation vector to data row
+                        data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
                     else:
-                        headers.extend(['head_qw', 'head_qx', 'head_qy', 'head_qz'])
-                    for blender_idx in landmark_indices_base:
-                        mediapipe_idx = landmark_map[blender_idx]
-                        headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
-                    writer.writerow(headers)
-                    header_written = True
+                        data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
 
-                buffer.append(data_row)
-                processed_poses += 1
+                    # Add camera intrinsics to data row
+                    #data_row.extend([f"{width}", f"{height}", f"{fx:.6f}", f"{fy:.6f}", f"{cx:.6f}", f"{cy:.6f}"])
 
-            writer.writerows(buffer)
-            t1 = time.perf_counter()
-            progress = (processed_poses / total_poses) * 100
-            print(
-                f"  Head pose {head_idx + 1}/{len(positionsHead)} processed in {t1 - t0:.2f}s. Total progress: {progress:.1f}%")
-        # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
-        
+                    if USE_MAT_REPRESENTATION:
+                        data_row.extend([f"{val:.6f}" for val in head_mat])
+                    else:
+                        data_row.extend(
+                            [f"{head_quat.w:.6f}", f"{head_quat.x:.6f}", f"{head_quat.y:.6f}", f"{head_quat.z:.6f}"])
 
+                    for lm_row in landmark_data:
+                        data_row.extend([f"{lm_row[1]:.3f}", f"{lm_row[2]:.3f}"])
+
+                    if not header_written:
+                        headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z']
+                        if USE_MAT_REPRESENTATION:
+                            headers.extend([f'head_mat_{i}' for i in range(1, 10)])
+                        else:
+                            headers.extend(['head_qw', 'head_qx', 'head_qy', 'head_qz'])
+                        for blender_idx in landmark_indices_base:
+                            mediapipe_idx = landmark_map[blender_idx]
+                            headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
+                        writer.writerow(headers)
+                        header_written = True
+
+                    buffer.append(data_row)
+                    processed_poses += 1
+
+                writer.writerows(buffer)
+                t1 = time.perf_counter()
+                progress = (processed_poses / total_poses) * 100
+                print(
+                    f"  Camera: {cam_idx + 1}/{len(vertici_gruppo)}: head pose {head_idx + 1}/{len(positionsHead)} processed in {t1 - t0:.2f}s. Camera {cam_idx} progress: {progress:.1f}%")
+            # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
 
     print(f"\n Dataset generation complete! Data saved to: {output_csv_path}")
 

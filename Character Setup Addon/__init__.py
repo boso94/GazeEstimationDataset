@@ -1,7 +1,7 @@
 bl_info = {
-    "name": "Character Setup",
+    "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (2, 0),
+    "version": (2, 4),
     "blender": (4, 3, 2),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -57,45 +57,52 @@ class CSProperties(bpy.types.PropertyGroup):
     )
 
     use_testing: bpy.props.BoolProperty(
-        name="DEBUGGING POSES",
+        name="Fixed camera",
         description="Enable testing mode when generating dataset",
         default=True
     )
 
     render: bpy.props.BoolProperty(
-        name="RENDER",
+        name="Render",
         description="Enable rendering when generating dataset",
         default=False
     )
     
     pre_pose: bpy.props.BoolProperty(
-        name="PRE POSE RENDER",
+        name="Pre-pose Rendering",
         description="Generate the renderings prior to pose (one render per camera) or after posing (one render per pose per camera)",
         default=True
     )
     
     col: bpy.props.IntProperty(
         name="Gaze columns",
-        description="Sets the number of columns into which to divide the gaze span",
+        description="Sets the number of columns into which to divide the gaze span (or total samples if uniform)",
         default=24,
         min=0
     )
     
     row: bpy.props.IntProperty(
         name="Gaze rows",
-        description="Sets the number of rows into which to divide the gaze span",
+        description="Sets the number of rows into which to divide the gaze span (or total samples if uniform)",
         default=18,
         min=0
     )
     
     gaze_randomness: bpy.props.FloatProperty(
-        name="Gaze rand.",
-        description="Sets the amount of randomness in generating eye poses",
+        name="Gaze rand. (Grid)",
+        description="Sets the amount of randomness for grid-based eye poses",
         default=0.0,
         min=0,
         max=1
     )
-    
+
+
+    gaze_uniform_sampling: bpy.props.BoolProperty(
+        name="Uniform Gaze Sampling",
+        description="Enable uniform random sampling for gaze positions instead of grid-based",
+        default=False
+    )
+
     head_randomness: bpy.props.FloatProperty(
         name="Head rand.",
         description="Sets the amount of randomness in generating head poses",
@@ -107,7 +114,7 @@ class CSProperties(bpy.types.PropertyGroup):
     yaw: bpy.props.FloatProperty(
         name="Yaw Range",
         description="Sets the yaw range",
-        default=90.0,
+        default=80.0,
         min=0.0,
         max=180.0
     )
@@ -115,22 +122,22 @@ class CSProperties(bpy.types.PropertyGroup):
     pitch: bpy.props.FloatProperty(
         name="Pitch Range",
         description="Sets the pitch range",
-        default=90.0,
+        default=80.0,
         min=0.0,
         max=180.0
     )
     
     yaw_steps: bpy.props.IntProperty(
-        name="Gaze steps",
+        name="Yaw steps",
         description="Sets the number of yaw steps into which to divide the head rotation range",
-        default=2,
+        default=10,
         min=0
     )
     
     pitch_steps: bpy.props.IntProperty(
         name="Pitch steps",
         description="Sets the number of pitch steps into which to divide the head rotation range",
-        default=2,
+        default=10,
         min=0
     )
 
@@ -308,7 +315,7 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
             mediapipe = config.loadMediaPipeIndex(props.human)
             left_eye, right_eye = config.loadEyeCenter(props.human)
             char_rig, eye_rig, head_rig, lar, alt = config.loadAnalysisSetup(props.human)
-            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar, alt, props.use_testing, props.col, props.row, props.pre_pose)
+            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar, alt, props.use_testing, props.col, props.row, props.pre_pose, props.gaze_uniform_sampling)
 
             self.report({'INFO'}, "Dataset generation complete")
         except Exception as e:
@@ -323,11 +330,11 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
 # ------------------------------------------------------------------------
 
 class CS_PT_MainPanel(bpy.types.Panel):
-    bl_label = "Character Setup"
+    bl_label = "Gaze Dataset Creator"
     bl_idname = "CS_PT_main_panel"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "Character Setup"
+    bl_category = "Gaze Dataset Creator"
 
     def draw(self, context):
         layout = self.layout
@@ -352,6 +359,7 @@ class CS_PT_MainPanel(bpy.types.Panel):
         box_analysis.label(text="Generation")
         box_analysis.prop(props, "col")
         box_analysis.prop(props, "row")
+        box_analysis.prop(props, "gaze_uniform_sampling")
         box_analysis.prop(props, "gaze_randomness")
         box_analysis.prop(props, "yaw")
         box_analysis.prop(props, "yaw_steps")
