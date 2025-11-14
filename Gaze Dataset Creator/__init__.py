@@ -27,6 +27,7 @@ if addon_dir not in sys.path:
 
 try:
     import runAnalysis
+
     importlib.reload(runAnalysis)
 except Exception as e:
     print(f"[Character Setup Addon] Impossibile importare runAnalysis: {e}")
@@ -34,15 +35,18 @@ except Exception as e:
 
 try:
     import config
+
     importlib.reload(config)
 except Exception as e:
     print(f"[Character Setup Addon] Impossibile importare config: {e}")
-    
+
 try:
     import setup
+
     importlib.reload(setup)
 except Exception as e:
     print(f"[Character Setup Addon] Impossibile importare setup: {e}")
+
 
 # ------------------------------------------------------------------------
 
@@ -67,27 +71,27 @@ class CSProperties(bpy.types.PropertyGroup):
         description="Enable rendering when generating dataset",
         default=False
     )
-    
+
     pre_pose: bpy.props.BoolProperty(
         name="Pre-pose Rendering",
         description="Generate the renderings prior to pose (one render per camera) or after posing (one render per pose per camera)",
         default=True
     )
-    
+
     col: bpy.props.IntProperty(
         name="Gaze columns",
         description="Sets the number of columns into which to divide the gaze span (or total samples if uniform)",
         default=24,
         min=0
     )
-    
+
     row: bpy.props.IntProperty(
         name="Gaze rows",
         description="Sets the number of rows into which to divide the gaze span (or total samples if uniform)",
         default=18,
         min=0
     )
-    
+
     gaze_randomness: bpy.props.FloatProperty(
         name="Gaze rand. (Grid)",
         description="Sets the amount of randomness for grid-based eye poses",
@@ -95,7 +99,6 @@ class CSProperties(bpy.types.PropertyGroup):
         min=0,
         max=1
     )
-
 
     gaze_uniform_sampling: bpy.props.BoolProperty(
         name="Uniform Gaze Sampling",
@@ -110,7 +113,7 @@ class CSProperties(bpy.types.PropertyGroup):
         min=0,
         max=1
     )
-    
+
     yaw: bpy.props.FloatProperty(
         name="Yaw Range",
         description="Sets the yaw range",
@@ -118,7 +121,7 @@ class CSProperties(bpy.types.PropertyGroup):
         min=0.0,
         max=180.0
     )
-    
+
     pitch: bpy.props.FloatProperty(
         name="Pitch Range",
         description="Sets the pitch range",
@@ -126,14 +129,14 @@ class CSProperties(bpy.types.PropertyGroup):
         min=0.0,
         max=180.0
     )
-    
+
     yaw_steps: bpy.props.IntProperty(
         name="Yaw steps",
         description="Sets the number of yaw steps into which to divide the head rotation range",
         default=10,
         min=0
     )
-    
+
     pitch_steps: bpy.props.IntProperty(
         name="Pitch steps",
         description="Sets the number of pitch steps into which to divide the head rotation range",
@@ -153,7 +156,7 @@ class CS_OT_SetupCharacter(bpy.types.Operator):
 
     def execute(self, context):
         human = context.scene.cs_props.human
-        
+
         # Reimport dinamico ogni volta che si esegue il comando
         import importlib
         import os
@@ -169,7 +172,7 @@ class CS_OT_SetupCharacter(bpy.types.Operator):
         except Exception as e:
             self.report({'ERROR'}, f"Cannot import setup: {e}")
             return {'CANCELLED'}
-            
+
         try:
             if human not in bpy.data.objects:
                 self.report({'ERROR'}, f"Mesh '{human}' not found")
@@ -188,7 +191,7 @@ class CS_OT_CreateSphere(bpy.types.Operator):
 
     def execute(self, context):
         human = context.scene.cs_props.human
-        
+
         # Reimport dinamico ogni volta che si esegue il comando
         import importlib
         import os
@@ -204,7 +207,7 @@ class CS_OT_CreateSphere(bpy.types.Operator):
         except Exception as e:
             self.report({'ERROR'}, f"Cannot import setup: {e}")
             return {'CANCELLED'}
-            
+
         try:
             if human not in bpy.data.objects:
                 self.report({'ERROR'}, f"Mesh '{human}' not found")
@@ -222,7 +225,7 @@ class CS_OT_SetupCamera(bpy.types.Operator):
     bl_description = "Run setupCamera"
 
     def execute(self, context):
-    
+
         # Reimport dinamico ogni volta che si esegue il comando
         import importlib
         import os
@@ -238,7 +241,7 @@ class CS_OT_SetupCamera(bpy.types.Operator):
         except Exception as e:
             self.report({'ERROR'}, f"Cannot import setup: {e}")
             return {'CANCELLED'}
-            
+
         try:
             human = context.scene.cs_props.human
             setup.setupCamera(human)
@@ -246,14 +249,15 @@ class CS_OT_SetupCamera(bpy.types.Operator):
         except Exception as e:
             self.report({'ERROR'}, f"Cannot execute setupCamera()")
         return {'FINISHED'}
-        
+
+
 class CS_OT_SetupLights(bpy.types.Operator):
     bl_idname = "cs.setup_lights"
     bl_label = "Setup Lights"
     bl_description = "Run setupLights"
 
     def execute(self, context):
-    
+
         # Reimport dinamico ogni volta che si esegue il comando
         import importlib
         import os
@@ -269,13 +273,14 @@ class CS_OT_SetupLights(bpy.types.Operator):
         except Exception as e:
             self.report({'ERROR'}, f"Cannot import setup: {e}")
             return {'CANCELLED'}
-            
+
         try:
             setup.setup_point_lights()
             self.report({'INFO'}, "setupLights executed")
         except Exception as e:
             self.report({'ERROR'}, f"Cannot execute setupLights()")
         return {'FINISHED'}
+
 
 class CS_OT_GenerateDataset(bpy.types.Operator):
     bl_idname = "cs.generate_dataset"
@@ -315,7 +320,9 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
             mediapipe = config.loadMediaPipeIndex(props.human)
             left_eye, right_eye = config.loadEyeCenter(props.human)
             char_rig, eye_rig, head_rig, lar, alt = config.loadAnalysisSetup(props.human)
-            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar, alt, props.use_testing, props.col, props.row, props.pre_pose, props.gaze_uniform_sampling)
+            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar,
+                                         alt, props.use_testing, props.col, props.row, props.pre_pose,
+                                         props.gaze_uniform_sampling)
 
             self.report({'INFO'}, "Dataset generation complete")
         except Exception as e:
@@ -386,15 +393,18 @@ classes = (
     CS_PT_MainPanel,
 )
 
+
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.cs_props = bpy.props.PointerProperty(type=CSProperties)
 
+
 def unregister():
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     del bpy.types.Scene.cs_props
+
 
 if __name__ == "__main__":
     register()

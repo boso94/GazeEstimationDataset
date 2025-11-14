@@ -14,6 +14,9 @@ old_dataset/
 .DS_Store
 *.zip
 prova/
+*.png
+fase1/
+fase2/
 
 # C extensions
 *.so

@@ -16,7 +16,7 @@ Questo progetto utilizza Blender per generare un dataset sintetico per la stima 
 -**Landmark MediaPipe**: gli indici dei punti chiave del volto (occhi, ciglia, contorni, ecc.) vengono convertiti dagli indici interni di Blender agli indici standard di MediaPipe Face Mesh (che definisce 468 punti 3D del volto).
 
 ### Inserimento nuovo manichino
-Testato con CharMorph 0.4.0
+Testato con CharMorph 0.4.0 (abilitare anche Rigify in Edit --> Preferences --> Add-on --> Rigify)
 
 Dall'addon Charmorph:
 - Sciegliere la base "MB-Lab male" o "MB-Lab Female"
