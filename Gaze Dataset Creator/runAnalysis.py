@@ -293,13 +293,13 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 t0 = time.perf_counter()
                 buffer = []
 
-            for i, (x, y, z) in enumerate(positionsEye):
-                poseController.location = (x, y, z)
-                bpy.context.view_layer.update()
-                
-                if RENDER and not PRE_POSE:
-                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}_pose{i}.png")
-                    bpy.ops.render.render(write_still=True)
+                for i, (x, y, z) in enumerate(positionsEye):
+                    poseController.location = (x, y, z)
+                    bpy.context.view_layer.update()
+
+                    if RENDER and not PRE_POSE:
+                        bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}_pose{i}.png")
+                        bpy.ops.render.render(write_still=True)
 
                     depsgraph = bpy.context.evaluated_depsgraph_get()
                     obj_eval = obj.evaluated_get(depsgraph)
@@ -379,9 +379,8 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 writer.writerows(buffer)
                 t1 = time.perf_counter()
                 progress = (processed_poses / total_poses) * 100
-                print(
-                    f"  Camera: {cam_idx + 1}/{len(vertici_gruppo)}: head pose {head_idx + 1}/{total_head_positions} processed in {t1 - t0:.2f}s. Camera {cam_idx} progress: {progress:.1f}%")
-            # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
+                print(f"  Camera: {cam_idx + 1}/{len(vertici_gruppo)}: head pose {head_idx + 1}/{total_head_positions} processed in {t1 - t0:.2f}s. Camera {cam_idx} progress: {progress:.1f}%")
+                # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
 
     print(f"\n Dataset generation complete! Data saved to: {output_csv_path}")
 
