@@ -327,11 +327,11 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     height = render.resolution_y * render.resolution_percentage / 100
 
                     # --- Get camera intrinsic matrix K ---
-                    #K = camera.calc_matrix_camera(depsgraph, x=width, y=height)
-                    #fx = K[0][0]
-                    #fy = K[1][1]
-                    #cx = K[0][2]
-                    #cy = K[1][2]
+                    K = camera.calc_matrix_camera(depsgraph, x=render.resolution_x, y=render.resolution_y, scale_x=render.pixel_aspect_x, scale_y=render.pixel_aspect_y)
+                    fx = K[0][0]
+                    fy = K[1][1]
+                    cx = K[0][2]
+                    cy = K[1][2]
 
                     landmark_data = []
                     for vi in landmark_indices_base:
@@ -350,7 +350,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                         data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
 
                     # Add camera intrinsics to data row
-                    #data_row.extend([f"{width}", f"{height}", f"{fx:.6f}", f"{fy:.6f}", f"{cx:.6f}", f"{cy:.6f}"])
+                    data_row.extend([f"{width}", f"{height}", f"{fx:.6f}", f"{fy:.6f}", f"{cx:.6f}", f"{cy:.6f}"])
 
                     if USE_MAT_REPRESENTATION:
                         data_row.extend([f"{val:.6f}" for val in head_mat])
@@ -362,7 +362,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                         data_row.extend([f"{lm_row[1]:.3f}", f"{lm_row[2]:.3f}"])
 
                     if not header_written:
-                        headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z']
+                        headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z', 'width', 'height', 'fx', 'fy', 'cx', 'cy']
                         if USE_MAT_REPRESENTATION:
                             headers.extend([f'head_mat_{i}' for i in range(1, 10)])
                         else:
