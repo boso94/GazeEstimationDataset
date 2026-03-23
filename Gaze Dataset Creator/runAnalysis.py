@@ -7,6 +7,7 @@ import time
 from mathutils import Vector, Quaternion
 import random
 from math import radians
+from intrinsic_matrix import get_calibration_matrix_K
 
 # --- CONFIGURATION ---
 # Set to True to use the MATRIX representation for head pose, False for Quaternions.
@@ -327,11 +328,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     height = render.resolution_y * render.resolution_percentage / 100
 
                     # --- Get camera intrinsic matrix K ---
-                    K = camera.calc_matrix_camera(depsgraph, x=render.resolution_x, y=render.resolution_y, scale_x=render.pixel_aspect_x, scale_y=render.pixel_aspect_y)
-                    fx = K[0][0]
-                    fy = K[1][1]
-                    cx = K[0][2]
-                    cy = K[1][2]
+                    fx, fy, cx, cy, skew = get_calibration_matrix_K(camera)
 
                     landmark_data = []
                     for vi in landmark_indices_base:
