@@ -247,16 +247,31 @@ def setupCharacter(human):
         print(f"[Character Setup Addon] Impossibile importare config: {e}")
         
     try:
-        landmark_completo_id_list, interno_occhio_destro_id_list, interno_occhio_sinistro_id_list, pupilla_destra_id_list, pupilla_sinistra_id_list, extra_occhio_destro_id_list, extra_occhio_sinistro_id_list, riferimento_volto_id_list, centro_camere_id_list = config.loadHumanIndex(human)        
-        make_vertex_group(human, "LandmarksCompleto", landmark_completo_id_list)
-        make_vertex_group(human, "InternoOcchioDestro", interno_occhio_destro_id_list)
-        make_vertex_group(human, "InternoOcchioSinistro", interno_occhio_sinistro_id_list)
-        make_vertex_group(human, "PupillaDestra", pupilla_destra_id_list)
-        make_vertex_group(human, "PupillaSinistra", pupilla_sinistra_id_list)
-        make_vertex_group(human, "ExtraOcchioDestro", extra_occhio_destro_id_list)
-        make_vertex_group(human, "ExtraOcchioSinistro", extra_occhio_sinistro_id_list)
-        make_vertex_group(human, "RiferimentoVolto", riferimento_volto_id_list)
-        make_vertex_group(human, "CentroCamere", centro_camere_id_list)
+        if human.endswith("_head_lod0_mesh"):
+            prefix = human.removesuffix("_head_lod0_mesh")
+            eye_right_mesh = prefix + "_eyeRight_lod0_mesh"
+            eye_left_mesh  = prefix + "_eyeLeft_lod0_mesh"
+
+            landmark_completo_id_list, centro_camere_id_list, pupilla_destra_id_list, pupilla_sinistra_id_list, interno_occhio_sinistro_id_list, interno_occhio_destro_id_list = config.loadHumanIndex(human)  # type: ignore
+
+            make_vertex_group(human,          "LandmarksCompleto",    landmark_completo_id_list)
+            make_vertex_group(human,          "CentroCamere",         centro_camere_id_list)
+            make_vertex_group(eye_right_mesh, "InternoOcchioDestro",  interno_occhio_destro_id_list)
+            make_vertex_group(eye_right_mesh, "PupillaDestra",        pupilla_destra_id_list)
+            make_vertex_group(eye_left_mesh,  "InternoOcchioSinistro", interno_occhio_sinistro_id_list)
+            make_vertex_group(eye_left_mesh,  "PupillaSinistra",      pupilla_sinistra_id_list)
+        else:
+            landmark_completo_id_list, interno_occhio_destro_id_list, interno_occhio_sinistro_id_list, pupilla_destra_id_list, pupilla_sinistra_id_list, extra_occhio_destro_id_list, extra_occhio_sinistro_id_list, riferimento_volto_id_list, centro_camere_id_list = config.loadHumanIndex(human)  # type: ignore
+            make_vertex_group(human, "LandmarksCompleto",    landmark_completo_id_list)
+            make_vertex_group(human, "InternoOcchioDestro",  interno_occhio_destro_id_list)
+            make_vertex_group(human, "InternoOcchioSinistro", interno_occhio_sinistro_id_list)
+            make_vertex_group(human, "PupillaDestra",        pupilla_destra_id_list)
+            make_vertex_group(human, "PupillaSinistra",      pupilla_sinistra_id_list)
+            make_vertex_group(human, "ExtraOcchioDestro",    extra_occhio_destro_id_list)
+            make_vertex_group(human, "ExtraOcchioSinistro",  extra_occhio_sinistro_id_list)
+            make_vertex_group(human, "RiferimentoVolto",     riferimento_volto_id_list)
+            make_vertex_group(human, "CentroCamere",         centro_camere_id_list)
+
         cursor_to_vertex_group_center(human, "CentroCamere")
         set_origin_to_cursor(human)
     except Exception as e:

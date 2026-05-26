@@ -150,7 +150,7 @@ def moveRandom(coord, ceil):
 
 # --- MAIN SCRIPT LOGIC ---
 
-def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe, PRE_POSE,gaze_uniform_sampling):
+def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe, PRE_POSE, gaze_uniform_sampling, body_rig=None, eye_right_object=None, eye_left_object=None):
     """Main function to generate the entire dataset."""
     scene = bpy.context.scene
     camera = scene.camera
@@ -175,9 +175,17 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     if not armatureController:
         raise NameError(f"Controller armature '{character_rig}' not found.")
 
-    head_armature = bpy.data.objects.get(character_rig)
+    head_armature_name = body_rig if body_rig is not None else character_rig
+    head_armature = bpy.data.objects.get(head_armature_name)
     if not head_armature:
-        raise NameError(f"Head armature '{character_rig}' not found.")
+        raise NameError(f"Head armature '{head_armature_name}' not found.")
+
+    obj_eye_right = bpy.data.objects.get(eye_right_object) if eye_right_object else None
+    obj_eye_left  = bpy.data.objects.get(eye_left_object)  if eye_left_object  else None
+    if eye_right_object and not obj_eye_right:
+        raise NameError(f"Eye right mesh '{eye_right_object}' not found.")
+    if eye_left_object and not obj_eye_left:
+        raise NameError(f"Eye left mesh '{eye_left_object}' not found.")
 
     sfera = bpy.data.objects.get(camera_positions_object)
     if not sfera:
@@ -193,7 +201,34 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     poseController = armatureController.pose.bones.get(controller)
     if not poseController:
         raise NameError(f"Pose bone '{controller}' not found in armature '{character_rig}'.")
-    
+
+    # For MetaHuman: find the character_dna rig instance that drives mesh deformation.
+    # The character_dna addon intercepts interactive bone moves via depsgraph_update_post,
+    # but that handler is bypassed during renders and Python-initiated updates.
+    # We must call inst.evaluate(component="head") explicitly after setting bone location.
+    #
+    # IMPORTANT: character_dna's post_render handler sets evaluate_dependency_graph=False
+    # to suppress the depsgraph listener during render cleanup. That flag is restored by a
+    # deferred timer — but that timer never fires while our generation loop is running.
+    # As a result, every rig_inst.evaluate() after the FIRST render is silently a no-op,
+    # freezing the eye bones at whatever position the first evaluate() left them.
+    # Fix: we cache the window-manager props and force the flag True before each call.
+    rig_inst = None
+    _dna_wm_props = None
+    try:
+        from bl_ext.user_default.character_dna.constants import ToolInfo as _ToolInfo
+        from bl_ext.user_default.character_dna import utilities as _dna_utils
+        _scene_props = getattr(bpy.context.scene, _ToolInfo.NAME, None)
+        if _scene_props:
+            for _ri in _scene_props.rig_instance_list:
+                if _ri.face_board and _ri.face_board.name == character_rig:
+                    rig_inst = _ri
+                    break
+        if rig_inst is not None:
+            _dna_wm_props = _dna_utils.get_addon_window_manager_properties()
+    except ImportError:
+        pass
+
     headController = head_armature.pose.bones.get(head_bone_name)
     
     if not head_armature.pose.bones.get(head_bone_name):
@@ -227,12 +262,26 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     
     landmark_indices_base = get_vertex_group_indexes(character_name, landmark_group_name)
 
-    # Create a dictionary for easy lookup of MediaPipe index from a Blender index.
-    landmark_map = dict(zip(landmark_indices_base, mediapipe_indices_list))
-    
-                             
-    right_eye_center_indices_base = collect_group_indices(obj, group_right)
-    left_eye_center_indices_base = collect_group_indices(obj, group_left)
+    # Pupil landmark indices from eye meshes (empty for MB Lab)
+    if obj_eye_right and obj_eye_left:
+        pupil_right_indices_base = get_vertex_group_indexes(eye_right_object, "PupillaDestra")
+        pupil_left_indices_base  = get_vertex_group_indexes(eye_left_object,  "PupillaSinistra")
+    else:
+        pupil_right_indices_base = []
+        pupil_left_indices_base  = []
+
+    # Split mediapipe indices: face first, then right pupil, then left pupil
+    n_face  = len(landmark_indices_base)
+    n_right = len(pupil_right_indices_base)
+    landmark_map    = dict(zip(landmark_indices_base,    mediapipe_indices_list[:n_face]))
+    pupil_right_map = dict(zip(pupil_right_indices_base, mediapipe_indices_list[n_face:n_face + n_right]))
+    pupil_left_map  = dict(zip(pupil_left_indices_base,  mediapipe_indices_list[n_face + n_right:]))
+
+    # Eye center indices: from eye mesh if available, else from face mesh
+    eye_center_obj_right = obj_eye_right if obj_eye_right else obj
+    eye_center_obj_left  = obj_eye_left  if obj_eye_left  else obj
+    right_eye_center_indices_base = collect_group_indices(eye_center_obj_right, group_right)
+    left_eye_center_indices_base  = collect_group_indices(eye_center_obj_left,  group_left)
     print("...pre-calculation complete.")
 
     # --- 4. GENERATE DATA AND WRITE TO CSV ---
@@ -265,7 +314,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
             for head_idx, (yaw, pitch, roll) in enumerate(positionsHead):
                 headController.rotation_mode = 'XYZ'
                 headController.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
-                bpy.context.view_layer.update()
+                # No update here: let the single update inside the eye loop cover both
 
                 x_min, y_min = -larghezza / 2, -altezza / 2
                 if gaze_uniform_sampling:
@@ -297,20 +346,43 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 for i, (x, y, z) in enumerate(positionsEye):
                     poseController.location = (x, y, z)
                     bpy.context.view_layer.update()
+                    if rig_inst is not None:
+                        # MetaHuman: trigger character_dna evaluation so the mesh
+                        # (eyeballs, eyelids, expressions) actually follows CTRL_C_eye.
+                        # Without this call the depsgraph_update_post handler is bypassed.
+                        #
+                        # character_dna's post_render handler sets evaluate_dependency_graph=False
+                        # and schedules a timer to restore it.  That timer never fires during
+                        # our loop, so every evaluate() after the first render would be a no-op.
+                        # Force the flag back to True so our call is never silently skipped.
+                        if _dna_wm_props is not None and not _dna_wm_props.evaluate_dependency_graph:
+                            _dna_wm_props.evaluate_dependency_graph = True
+                        rig_inst.evaluate(component="head")
 
                     if RENDER and not PRE_POSE:
-                        bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/head{head_idx}_pose{i}.png")
+                        bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}_pose{i}.png")
                         bpy.ops.render.render(write_still=True)
 
                     depsgraph = bpy.context.evaluated_depsgraph_get()
                     obj_eval = obj.evaluated_get(depsgraph)
                     mesh_eval = obj_eval.data
 
+                    if obj_eye_right and obj_eye_left:
+                        obj_eye_right_eval = obj_eye_right.evaluated_get(depsgraph)
+                        mesh_eye_right_eval = obj_eye_right_eval.data
+                        obj_eye_left_eval = obj_eye_left.evaluated_get(depsgraph)
+                        mesh_eye_left_eval = obj_eye_left_eval.data
+                    else:
+                        obj_eye_right_eval = obj_eval
+                        mesh_eye_right_eval = mesh_eval
+                        obj_eye_left_eval = obj_eval
+                        mesh_eye_left_eval = mesh_eval
+
                     # Calculate gaze vector in camera space
-                    right_eye_pupil = obj_eval.matrix_world @ mesh_eval.vertices[eye_right_idx].co
-                    left_eye_pupil = obj_eval.matrix_world @ mesh_eval.vertices[eye_left_idx].co
-                    right_eye_center = compute_group_center_world(obj_eval, mesh_eval, right_eye_center_indices_base)
-                    left_eye_center = compute_group_center_world(obj_eval, mesh_eval, left_eye_center_indices_base)
+                    right_eye_pupil = obj_eye_right_eval.matrix_world @ mesh_eye_right_eval.vertices[eye_right_idx].co
+                    left_eye_pupil = obj_eye_left_eval.matrix_world @ mesh_eye_left_eval.vertices[eye_left_idx].co
+                    right_eye_center = compute_group_center_world(obj_eye_right_eval, mesh_eye_right_eval, right_eye_center_indices_base)
+                    left_eye_center = compute_group_center_world(obj_eye_left_eval, mesh_eye_left_eval, left_eye_center_indices_base)
 
                     right_gaze_vector = (right_eye_pupil - right_eye_center).normalized() if right_eye_center else Vector(
                         (0, 0, 1))
@@ -333,6 +405,18 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     landmark_data = []
                     for vi in landmark_indices_base:
                         world_coord = obj_eval.matrix_world @ mesh_eval.vertices[vi].co
+                        projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
+                        pixel_x = projected.x * width
+                        pixel_y = (1 - projected.y) * height
+                        landmark_data.append([vi, pixel_x, pixel_y])
+                    for vi in pupil_right_indices_base:
+                        world_coord = obj_eye_right_eval.matrix_world @ mesh_eye_right_eval.vertices[vi].co
+                        projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
+                        pixel_x = projected.x * width
+                        pixel_y = (1 - projected.y) * height
+                        landmark_data.append([vi, pixel_x, pixel_y])
+                    for vi in pupil_left_indices_base:
+                        world_coord = obj_eye_left_eval.matrix_world @ mesh_eye_left_eval.vertices[vi].co
                         projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
                         pixel_x = projected.x * width
                         pixel_y = (1 - projected.y) * height
@@ -367,6 +451,12 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                         for blender_idx in landmark_indices_base:
                             mediapipe_idx = landmark_map[blender_idx]
                             headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
+                        for blender_idx in pupil_right_indices_base:
+                            mediapipe_idx = pupil_right_map[blender_idx]
+                            headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
+                        for blender_idx in pupil_left_indices_base:
+                            mediapipe_idx = pupil_left_map[blender_idx]
+                            headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
                         writer.writerow(headers)
                         header_written = True
 
@@ -380,6 +470,25 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
 
     print(f"\n Dataset generation complete! Data saved to: {output_csv_path}")
+
+    # --- CLEANUP: reset rig to neutral pose ---
+    # After generation the CTRL_C_eye and head bone are left at the last sampled position
+    # (typically an extreme corner / rotation). This causes the character to look wrong in
+    # the viewport after the run. Reset everything and re-evaluate so the scene is tidy.
+    try:
+        poseController.location = (0.0, 0.0, 0.0)
+        headController.rotation_mode = 'XYZ'
+        headController.rotation_euler = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        if rig_inst is not None:
+            # Restore the flag in case is_rendering left it False
+            if _dna_wm_props is not None:
+                _dna_wm_props.evaluate_dependency_graph = True
+                _dna_wm_props.is_rendering = False
+            rig_inst.evaluate(component="head")
+        print("[Gaze Dataset Creator] Rig reset to neutral pose.")
+    except Exception as _cleanup_err:
+        print(f"[Gaze Dataset Creator] Cleanup warning: {_cleanup_err}")
 
 
 # --- RUN SCRIPT ---

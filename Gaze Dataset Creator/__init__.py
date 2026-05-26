@@ -1,8 +1,8 @@
 bl_info = {
     "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (2, 5),
-    "blender": (4, 5, 5),
+    "version": (3, 0),
+    "blender": (5, 1, 1),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
     "category": "Object"
@@ -51,7 +51,7 @@ except Exception as e:
 # ------------------------------------------------------------------------
 
 # ------------------------------------------------------------------------
-#  SEZIONE: proprietà
+#  SEZIONE: proprietÃ 
 # ------------------------------------------------------------------------
 
 class CSProperties(bpy.types.PropertyGroup):
@@ -316,17 +316,39 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
             runAnalysis.yaw_cols = props.yaw_steps
             runAnalysis.pitch_cols = props.pitch_steps
 
-            # Esegue la funzione
+            # Pre-calcolo argomenti
             mediapipe = config.loadMediaPipeIndex(props.human)
             left_eye, right_eye = config.loadEyeCenter(props.human)
-            char_rig, eye_rig, head_rig, lar, alt = config.loadAnalysisSetup(props.human)
-            runAnalysis.generate_dataset(props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig, head_rig, lar,
-                                         alt, props.use_testing, props.col, props.row, props.pre_pose,
-                                         props.gaze_uniform_sampling)
+            char_rig, eye_rig, head_rig, lar, alt, body_rig = config.loadAnalysisSetup(props.human)
+            if props.human.endswith("_head_lod0_mesh"):
+                prefix = props.human.removesuffix("_head_lod0_mesh")
+                eye_right_obj = prefix + "_eyeRight_lod0_mesh"
+                eye_left_obj  = prefix + "_eyeLeft_lod0_mesh"
+            else:
+                eye_right_obj = None
+                eye_left_obj  = None
 
-            self.report({'INFO'}, "Dataset generation complete")
+            # Esecuzione differita FUORI dall'operator context:
+            # il rig MetaHuman (face_gui â†’ body_rig) non propaga le modifiche pose
+            # durante un operator.execute(). Lo facciamo girare nel normale update loop
+            # tramite app.timers, equivalente all'esecuzione di uno script standalone.
+            args = (props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig,
+                    head_rig, lar, alt, props.use_testing, props.col, props.row,
+                    props.pre_pose, props.gaze_uniform_sampling, body_rig,
+                    eye_right_obj, eye_left_obj)
+
+            def _deferred():
+                try:
+                    runAnalysis.generate_dataset(*args)
+                    print("[Gaze Dataset Creator] Dataset generation complete")
+                except Exception as e:
+                    print(f"[Gaze Dataset Creator] Error running generate_dataset: {e}")
+                return None  # one-shot timer
+
+            bpy.app.timers.register(_deferred, first_interval=0.05)
+            self.report({'INFO'}, "Dataset generation scheduled (running outside operator context)")
         except Exception as e:
-            self.report({'ERROR'}, f"Error running generate_dataset: {e}")
+            self.report({'ERROR'}, f"Error scheduling generate_dataset: {e}")
             return {'CANCELLED'}
 
         return {'FINISHED'}
