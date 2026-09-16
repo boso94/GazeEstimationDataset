@@ -216,17 +216,32 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     rig_inst = None
     _dna_wm_props = None
     try:
-        from bl_ext.user_default.character_dna.constants import ToolInfo as _ToolInfo
-        from bl_ext.user_default.character_dna import utilities as _dna_utils
-        _scene_props = getattr(bpy.context.scene, _ToolInfo.NAME, None)
-        if _scene_props:
-            for _ri in _scene_props.rig_instance_list:
-                if _ri.face_board and _ri.face_board.name == character_rig:
-                    rig_inst = _ri
-                    break
-        if rig_inst is not None:
-            _dna_wm_props = _dna_utils.get_addon_window_manager_properties()
-    except ImportError:
+        import importlib
+        # Find character_dna regardless of which repository it is installed from
+        # (e.g. bl_ext.user_default.character_dna or bl_ext.polyhammer.character_dna_pro).
+        _dna_candidates = [
+            a.module for a in bpy.context.preferences.addons
+            if 'character_dna' in a.module.lower()
+        ]
+        _dna_mod = None
+        for _candidate in _dna_candidates:
+            try:
+                _dna_mod = importlib.import_module(_candidate)
+                break
+            except ImportError:
+                continue
+        if _dna_mod is not None:
+            _ToolInfo = importlib.import_module(_dna_mod.__name__ + ".constants").ToolInfo
+            _dna_utils = importlib.import_module(_dna_mod.__name__ + ".utilities")
+            _scene_props = getattr(bpy.context.scene, _ToolInfo.NAME, None)
+            if _scene_props:
+                for _ri in _scene_props.rig_instance_list:
+                    if _ri.face_board and _ri.face_board.name == character_rig:
+                        rig_inst = _ri
+                        break
+            if rig_inst is not None:
+                _dna_wm_props = _dna_utils.get_addon_window_manager_properties()
+    except Exception:
         pass
 
     # For MetaHuman characters, rig_inst is mandatory: without it CTRL_C_eye changes
@@ -499,7 +514,6 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
         headController.rotation_euler = (0.0, 0.0, 0.0)
         bpy.context.view_layer.update()
         if rig_inst is not None:
-            # Restore the flag in case is_rendering left it False
             if _dna_wm_props is not None:
                 _dna_wm_props.evaluate_dependency_graph = True
                 _dna_wm_props.is_rendering = False
