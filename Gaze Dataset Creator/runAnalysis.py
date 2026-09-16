@@ -229,6 +229,24 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     except ImportError:
         pass
 
+    # For MetaHuman characters, rig_inst is mandatory: without it CTRL_C_eye changes
+    # never reach the mesh and the entire dataset is silently generated with fixed eyes.
+    # Fail loudly here rather than producing quietly wrong data.
+    # If this fires, open the face_gui in the viewport (select it, enter Pose Mode)
+    # to force character_dna to register the rig instance, then retry.
+    is_metahuman = character_name.endswith("_head_lod0_mesh")
+    if is_metahuman and rig_inst is None:
+        raise RuntimeError(
+            f"[Gaze Dataset Creator] character_dna rig instance not found for '{character_rig}'.\n"
+            f"  character_dna is not installed/enabled, or has not yet registered this rig.\n"
+            f"  Fix: select '{character_rig}' in the viewport, enter Pose Mode once, "
+            f"then press Generate Dataset again."
+        )
+    if rig_inst is not None:
+        print(f"[Gaze Dataset Creator] character_dna rig instance found: OK")
+    else:
+        print(f"[Gaze Dataset Creator] character_dna not present, skipping DNA evaluation (MB Lab mode)")
+
     headController = head_armature.pose.bones.get(head_bone_name)
     
     if not head_armature.pose.bones.get(head_bone_name):
