@@ -259,6 +259,12 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
         )
     if rig_inst is not None:
         print(f"[Gaze Dataset Creator] character_dna rig instance found: OK")
+        # Disable character_dna's automatic depsgraph-listener evaluation for the
+        # duration of generation. With the armature in Pose Mode, that listener would
+        # otherwise re-run a full RigLogic solve on every view_layer.update() in addition
+        # to our own explicit evaluate() call below — doubling DNA evaluation cost for
+        # work we already trigger ourselves. Restored to True once generation finishes.
+        rig_inst.auto_evaluate = False
     else:
         print(f"[Gaze Dataset Creator] character_dna not present, skipping DNA evaluation (MB Lab mode)")
 
@@ -409,6 +415,12 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                         if _dna_wm_props is not None and not _dna_wm_props.evaluate_dependency_graph:
                             _dna_wm_props.evaluate_dependency_graph = True
                         rig_inst.evaluate(component="head")
+                        # evaluate() writes new bone/shape-key values but does not itself
+                        # propagate them into the evaluated mesh: reading obj_eval.data right
+                        # after would still return the PREVIOUS sample's mesh (verified: a
+                        # one-sample lag). A second, cheap view_layer.update() — not another
+                        # full evaluate() — is enough to make the read below reflect this sample.
+                        bpy.context.view_layer.update()
 
                     if RENDER and not PRE_POSE:
                         bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}_pose{i}.png")
@@ -514,6 +526,11 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                 # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
 
     print(f"\n Dataset generation complete! Data saved to: {output_csv_path}")
+
+    # Restore character_dna's automatic evaluation so the rig responds normally to
+    # interactive posing in the viewport again.
+    if rig_inst is not None:
+        rig_inst.auto_evaluate = True
 
     # --- CLEANUP: reset rig to neutral pose ---
     # After generation the CTRL_C_eye and head bone are left at the last sampled position
