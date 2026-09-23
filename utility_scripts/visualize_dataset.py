@@ -26,7 +26,7 @@ from PIL import Image
 #  CONFIGURAZIONE  –  modifica questi percorsi se necessario
 # ============================================================
 
-CSV_PATH    = "dataset_gaze.csv"
+CSV_PATH    = "../dataset_gaze_postfix.csv"
 
 # Cartella in cui salvare i frame generati
 OUTPUT_DIR  = "visualize_output"

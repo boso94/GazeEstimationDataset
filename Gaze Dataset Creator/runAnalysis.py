@@ -318,6 +318,20 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     print("...pre-calculation complete.")
 
     # --- 4. GENERATE DATA AND WRITE TO CSV ---
+    # Fetch the depsgraph once: bpy.context.evaluated_depsgraph_get() is expensive
+    # (~3ms/call, measured) and re-fetching it for every one of the 1M+ gaze samples
+    # was pure overhead. The handle stays valid and reflects the latest state as long
+    # as view_layer.update() runs before each read (which the loop below already does).
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+
+    # Camera intrinsics only depend on lens/sensor/resolution, never on camera
+    # position, head pose, or gaze — constant for the whole run, so compute once
+    # instead of on every one of the 1M+ gaze samples.
+    render = scene.render
+    width = render.resolution_x * render.resolution_percentage / 100
+    height = render.resolution_y * render.resolution_percentage / 100
+    fx, fy, cx, cy, skew = get_calibration_matrix_K(camera)
+
     # Calculate total poses based on gaze samples * head poses
     total_gaze_samples = cols * rows
     total_head_positions = yaw_cols*pitch_cols
@@ -375,6 +389,10 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
 
                 t0 = time.perf_counter()
                 buffer = []
+                # Head pose relative to the camera only depends on head_idx/cam_idx,
+                # not on gaze — computed once per head pose instead of once per gaze
+                # sample (previously recomputed 24x18=432 times with the identical result).
+                head_quat = head_mat = head_tvec = None
 
                 for i, (x, y, z) in enumerate(positionsEye):
                     poseController.location = (x, y, z)
@@ -396,7 +414,6 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                         bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}_pose{i}.png")
                         bpy.ops.render.render(write_still=True)
 
-                    depsgraph = bpy.context.evaluated_depsgraph_get()
                     obj_eval = obj.evaluated_get(depsgraph)
                     mesh_eval = obj_eval.data
 
@@ -424,17 +441,11 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
                     average_gaze_vector = ((right_gaze_vector + left_gaze_vector) * 0.5).normalized()
                     gaze_cam_space = (camera.matrix_world.inverted().to_3x3() @ average_gaze_vector).normalized()
 
-                    # Get head pose
-                    head_quat, head_mat, head_tvec = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
+                    # Get head pose (once per head pose, see head_quat init above)
+                    if head_quat is None:
+                        head_quat, head_mat, head_tvec = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
 
                     # Project landmarks to 2D
-                    render = scene.render
-                    width = render.resolution_x * render.resolution_percentage / 100
-                    height = render.resolution_y * render.resolution_percentage / 100
-
-                    # --- Get camera intrinsic matrix K ---
-                    fx, fy, cx, cy, skew = get_calibration_matrix_K(camera)
-
                     landmark_data = []
                     for vi in landmark_indices_base:
                         world_coord = obj_eval.matrix_world @ mesh_eval.vertices[vi].co
