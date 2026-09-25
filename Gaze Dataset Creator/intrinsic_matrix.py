@@ -12,6 +12,8 @@ from mathutils import Vector
 # See notes on this in 
 # blender.stackexchange.com/questions/15102/what-is-blenders-camera-projection-matrix-model
 def get_calibration_matrix_K(camd):
+    if camd is None or camd.type != 'CAMERA':
+        raise ValueError(f"get_calibration_matrix_K: expected a camera object, got {camd!r}")
     # lunghezza focale in mm
     f_in_mm = camd.data.lens
     scene = bpy.context.scene

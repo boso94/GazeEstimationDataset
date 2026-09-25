@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (3, 2),
+    "version": (3, 2, 1),
     "blender": (5, 1, 1),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -247,7 +247,7 @@ class CS_OT_SetupCamera(bpy.types.Operator):
             setup.setupCamera(human)
             self.report({'INFO'}, "setupCamera executed")
         except Exception as e:
-            self.report({'ERROR'}, f"Cannot execute setupCamera()")
+            self.report({'ERROR'}, f"Cannot execute setupCamera(): {e}")
         return {'FINISHED'}
 
 
@@ -342,7 +342,10 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
                     runAnalysis.generate_dataset(*args)
                     print("[Gaze Dataset Creator] Dataset generation complete")
                 except Exception as e:
-                    print(f"[Gaze Dataset Creator] Error running generate_dataset: {e}")
+                    # Full traceback: the bare message alone does not tell which line failed.
+                    import traceback
+                    print(f"[Gaze Dataset Creator] Error running generate_dataset: {type(e).__name__}: {e}")
+                    traceback.print_exc()
                 return None  # one-shot timer
 
             bpy.app.timers.register(_deferred, first_interval=0.05)

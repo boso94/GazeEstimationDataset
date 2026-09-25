@@ -275,7 +275,9 @@ def setupCharacter(human):
         cursor_to_vertex_group_center(human, "CentroCamere")
         set_origin_to_cursor(human)
     except Exception as e:
-        print(f"[Character Setup Addon] Impossibile importare config: {e}")
+        import traceback
+        print(f"[Character Setup Addon] setupCharacter failed: {type(e).__name__}: {e}")
+        traceback.print_exc()
 
 
 def createSetupSphere(human):
@@ -297,7 +299,9 @@ def createSetupSphere(human):
         make_vertex_group(sphere.name, "PosizioniCamera", camera_pos_id_list)
         make_vertex_group(sphere.name, "FixedCamera", camera_pos_test_id_list)
     except Exception as e:
-        print(f"[Character Setup Addon] Impossibile importare config: {e}")
+        import traceback
+        print(f"[Character Setup Addon] createSetupSphere failed: {type(e).__name__}: {e}")
+        traceback.print_exc()
 
 def setupCamera(human):
     print("SetupCamera called")
@@ -314,9 +318,25 @@ def setupCamera(human):
         
     try:
         set_camera_track_constraint(human)
-        bpy.context.scene.camera.data.lens = 100
+        scene = bpy.context.scene
+        # The Track-To constraint above targets the object named "Camera", but generation
+        # uses scene.camera (the active camera): make sure they are the same object.
+        if scene.camera is None:
+            cam = bpy.data.objects.get("Camera")
+            if cam is None or cam.type != 'CAMERA':
+                raise RuntimeError(
+                    f"Scene '{scene.name}' has no active camera and no camera object named 'Camera' exists. "
+                    f"Camera objects in file: {[o.name for o in bpy.data.objects if o.type == 'CAMERA']}"
+                )
+            scene.camera = cam
+            print(f"[Character Setup Addon] Scene '{scene.name}' had no active camera: set to '{cam.name}'.")
+        elif scene.camera.name != "Camera":
+            print(f"[Character Setup Addon] Warning: active camera is '{scene.camera.name}', "
+                  f"but the Track-To constraint was applied to 'Camera'.")
+        scene.camera.data.lens = 100
     except Exception as e:
-        print(f"[Character Setup Addon] Impossibile importare config: {e}")
+        print(f"[Character Setup Addon] setupCamera failed: {type(e).__name__}: {e}")
+        raise
         
 def setup_point_lights():
     # 1) Elimina tutte le luci esistenti

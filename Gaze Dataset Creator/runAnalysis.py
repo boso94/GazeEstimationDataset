@@ -190,6 +190,22 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     sfera = bpy.data.objects.get(camera_positions_object)
     if not sfera:
         raise NameError(f"Sphere '{camera_positions_object}' for camera positions not found.")
+
+    # scene.camera is the scene's *active* camera, not "the object named Camera": it is
+    # None when no camera was ever set as active (or the active one was deleted), even if
+    # camera objects exist in the file. Without this check the run fails much later with
+    # an opaque "'NoneType' object has no attribute 'data'" in get_calibration_matrix_K.
+    camera_objects = [o.name for o in bpy.data.objects if o.type == 'CAMERA']
+    if camera is None:
+        raise RuntimeError(
+            f"Scene '{scene.name}' has no active camera (scene.camera is None).\n"
+            f"  Camera objects in this file: {camera_objects or 'none'}\n"
+            f"  Fix: select the camera and press Ctrl+Numpad0 (View > Cameras > Set Active Object as Camera), "
+            f"or set it in Properties > Scene > Camera, then press Generate Dataset again."
+        )
+    if camera.type != 'CAMERA':
+        raise TypeError(f"Scene active camera '{camera.name}' is of type '{camera.type}', expected 'CAMERA'.")
+    print(f"  Scene: '{scene.name}', active camera: '{camera.name}' (camera objects in file: {camera_objects})")
     print("...all objects found.")
 
     # --- 2. SETUP POSE MODE and BONES ---
