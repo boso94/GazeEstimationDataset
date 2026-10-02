@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (3, 2, 1),
+    "version": (3, 2, 2),
     "blender": (5, 1, 1),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",

@@ -16,17 +16,13 @@ import os
 import re
 import math
 import pandas as pd
-import matplotlib
-matplotlib.use("Agg")          # rendering senza display
-import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 # ============================================================
 #  CONFIGURAZIONE  –  modifica questi percorsi se necessario
 # ============================================================
 
-CSV_PATH    = "../dataset_gaze_postfix.csv"
+CSV_PATH    = "dataset_gaze.csv"
 
 # Cartella in cui salvare i frame generati
 OUTPUT_DIR  = "visualize_output"
@@ -41,6 +37,14 @@ ARROW_LEN   = 120
 
 # Dimensione dei pallini landmark (punti matplotlib)
 DOT_SIZE    = 18
+
+# Mostra l'indice MediaPipe accanto a ogni landmark?
+SHOW_LANDMARK_LABELS = True
+LABEL_FONTSIZE       = 4    # riduci se i numeri si sovrappongono
+LABEL_COLOR          = "#ffff00"
+
+# Sottoinsieme di indici landmark da visualizzare (None = tutti)
+LANDMARK_FILTER = {1, 9, 33, 133, 145, 159, 246, 263, 362, 374, 386, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477}
 
 # Salva un collage (griglia) riassuntivo oltre ai frame singoli?
 SAVE_COLLAGE        = True
@@ -95,75 +99,85 @@ def find_png(row_index, png_dir):
     return None
 
 
+def _draw_arrow(draw, x0, y0, x1, y1, color, width=2, head=12):
+    """Disegna una freccia con PIL da (x0,y0) a (x1,y1)."""
+    draw.line([x0, y0, x1, y1], fill=color, width=width)
+    angle = math.atan2(y1 - y0, x1 - x0)
+    spread = math.pi / 6
+    for side in (+1, -1):
+        ax = x1 - head * math.cos(angle - side * spread)
+        ay = y1 - head * math.sin(angle - side * spread)
+        draw.line([x1, y1, int(ax), int(ay)], fill=color, width=width)
+
+
 def draw_frame(row, landmark_pairs, row_index, img_w, img_h):
     """
-    Crea e ritorna una figura matplotlib per una riga del CSV.
+    Crea e ritorna un'immagine PIL centrata e zoomata sul bounding box dei landmark.
     """
-    fig, ax = plt.subplots(figsize=(img_w / 100, img_h / 100), dpi=100)
-    ax.set_xlim(0, img_w)
-    ax.set_ylim(img_h, 0)          # asse Y verso il basso (coords immagine)
-    ax.set_aspect("equal")
-    ax.axis("off")
+    xs = [row[col_x] for (_, col_x, _) in landmark_pairs]
+    ys = [row[col_y] for (_, _, col_y) in landmark_pairs]
 
-    # --- Sfondo: PNG render o nero ---
+    # Bounding box + margine 15%
+    pad_x = (max(xs) - min(xs)) * 0.15 or 50
+    pad_y = (max(ys) - min(ys)) * 0.15 or 50
+    bx0 = max(0,     min(xs) - pad_x)
+    bx1 = min(img_w, max(xs) + pad_x)
+    by0 = max(0,     min(ys) - pad_y)
+    by1 = min(img_h, max(ys) + pad_y)
+    crop_w = bx1 - bx0
+    crop_h = by1 - by0
+
+    OUT_W = 1000
+    OUT_H = int(OUT_W * crop_h / crop_w) if crop_w > 0 else 600
+    sx = OUT_W / crop_w
+    sy = OUT_H / crop_h
+
+    def to_px(x, y):
+        return (int((x - bx0) * sx), int((y - by0) * sy))
+
+    # --- Sfondo ---
     png_path = find_png(row_index, PNG_DIR)
     if png_path:
         try:
             bg = Image.open(png_path).convert("RGB")
-            ax.imshow(bg, extent=[0, img_w, img_h, 0], aspect="auto", zorder=0)
+            # Crop alla regione del volto, poi scala all'output
+            region = bg.crop((int(bx0), int(by0), int(bx1), int(by1)))
+            img = region.resize((OUT_W, OUT_H), Image.LANCZOS)
         except Exception as e:
             print(f"  [warn] impossibile caricare {png_path}: {e}")
-            ax.set_facecolor("black")
+            img = Image.new("RGB", (OUT_W, OUT_H), (0, 0, 0))
     else:
-        ax.set_facecolor("black")
-    fig.patch.set_facecolor("black")
+        img = Image.new("RGB", (OUT_W, OUT_H), (0, 0, 0))
 
-    # --- Landmark dots ---
-    xs = [row[col_x] for (_, col_x, _) in landmark_pairs]
-    ys = [row[col_y] for (_, _, col_y) in landmark_pairs]
-    ax.scatter(xs, ys, s=DOT_SIZE, c="#00ff88", linewidths=0,
-               zorder=3, label="Landmarks")
+    draw = ImageDraw.Draw(img)
 
-    # --- Gaze arrow ---
-    # Il vettore gaze è in spazio camera: +X destra, +Y su, +Z verso la cam.
-    # In coordinate immagine Y è invertito → usiamo (gaze_x, -gaze_y).
+    # --- Landmark dots + etichette ---
+    dot_r = max(3, int(DOT_SIZE ** 0.5))
+    for (idx_str, col_x, col_y) in landmark_pairs:
+        ox, oy = to_px(row[col_x], row[col_y])
+        draw.ellipse([ox - dot_r, oy - dot_r, ox + dot_r, oy + dot_r],
+                     fill=(0, 255, 136))
+        if SHOW_LANDMARK_LABELS:
+            draw.text((ox + dot_r + 1, oy - dot_r - 1), idx_str,
+                      fill=(255, 255, 0))
+
+    # --- Freccia gaze ---
     gaze_x = float(row["gaze_x"])
     gaze_y = float(row["gaze_y"])
-
-    # Origine: centroide dei landmark
-    cx = sum(xs) / len(xs)
-    cy = sum(ys) / len(ys)
-
-    # Normalizza la componente 2D (potrebbero già esserlo, ma per sicurezza)
-    norm = math.sqrt(gaze_x**2 + gaze_y**2)
+    cx, cy = to_px(sum(xs) / len(xs), sum(ys) / len(ys))
+    norm = math.sqrt(gaze_x ** 2 + gaze_y ** 2)
     if norm > 1e-6:
-        dx = (gaze_x / norm) * ARROW_LEN
-        dy = (-gaze_y / norm) * ARROW_LEN    # Y flipped
-    else:
-        dx, dy = 0, 0
-
-    ax.annotate(
-        "",
-        xy=(cx + dx, cy + dy),
-        xytext=(cx, cy),
-        arrowprops=dict(
-            arrowstyle="-|>",
-            color="#ff4444",
-            lw=2,
-            mutation_scale=18
-        ),
-        zorder=4
-    )
+        arrow_px = int(ARROW_LEN * min(sx, sy))
+        ex = cx + int((gaze_x / norm) * arrow_px)
+        ey = cy + int((-gaze_y / norm) * arrow_px)   # Y flipped
+        _draw_arrow(draw, cx, cy, ex, ey, color=(255, 68, 68), width=3, head=14)
 
     # --- Testo info ---
     gz = float(row.get("gaze_z", 0))
-    info = (f"row {row_index}  |  "
-            f"gaze ({gaze_x:+.3f}, {gaze_y:+.3f}, {gz:+.3f})")
-    ax.text(8, 20, info, color="white", fontsize=7,
-            bbox=dict(facecolor="black", alpha=0.5, pad=2), zorder=5)
+    info = f"row {row_index}  |  gaze ({gaze_x:+.3f}, {gaze_y:+.3f}, {gz:+.3f})"
+    draw.text((8, 8), info, fill=(255, 255, 255))
 
-    fig.tight_layout(pad=0)
-    return fig
+    return img
 
 
 def main():
@@ -175,8 +189,11 @@ def main():
     print(f"  {n_rows} righe trovate")
 
     landmark_pairs = detect_landmark_columns(df)
-    print(f"  {len(landmark_pairs)} coppie landmark rilevate: "
-          f"{[p[0] for p in landmark_pairs[:5]]}{'...' if len(landmark_pairs) > 5 else ''}")
+    if LANDMARK_FILTER is not None:
+        landmark_pairs = [(idx, cx, cy) for (idx, cx, cy) in landmark_pairs
+                          if int(idx) in LANDMARK_FILTER]
+    print(f"  {len(landmark_pairs)} coppie landmark selezionate: "
+          f"{[p[0] for p in landmark_pairs]}")
 
     frame_paths = []
 
@@ -184,12 +201,10 @@ def main():
         img_w = int(float(row.get("width",  1920)))
         img_h = int(float(row.get("height", 1080)))
 
-        fig = draw_frame(row, landmark_pairs, i, img_w, img_h)
+        img = draw_frame(row, landmark_pairs, i, img_w, img_h)
 
         out_path = os.path.join(OUTPUT_DIR, f"frame_{i:04d}.png")
-        fig.savefig(out_path, dpi=100, bbox_inches="tight",
-                    facecolor=fig.get_facecolor())
-        plt.close(fig)
+        img.save(out_path)
         frame_paths.append(out_path)
 
         if (i + 1) % 10 == 0 or (i + 1) == n_rows:
