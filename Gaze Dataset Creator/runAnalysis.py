@@ -1,7 +1,5 @@
 import bpy
-import csv
 import os
-import shutil
 import time
 import random
 from dataclasses import dataclass, field
@@ -20,7 +18,6 @@ USE_MAT_REPRESENTATION = True
 
 # Output folder, relative to the .blend file
 RESULTS_DIR = "//Results"
-OUTPUT_CSV_NAME = "dataset_gaze.csv"
 
 # --- VARIABILI ---
 
@@ -131,16 +128,16 @@ def build_config(props, addon_version, seed=None):
     )
 
 
-def default_output_csv_path():
-    """Returns //Results/CSV/dataset_gaze.csv, creating the Results folders if needed."""
+def default_results_dir():
+    """Returns the //Results folder next to the .blend file, creating it if needed.
+    Every run gets its own subfolder (see runstore.py)."""
     if not bpy.data.filepath:
         raise RuntimeError(
             "The .blend file has never been saved: results are written next to it (//Results). "
             "Save the file, then press Generate Dataset again.")
-    base = bpy.path.abspath(RESULTS_DIR)
-    os.makedirs(os.path.join(base, "CSV"), exist_ok=True)
-    os.makedirs(os.path.join(base, "PNG"), exist_ok=True)
-    return os.path.join(base, "CSV", OUTPUT_CSV_NAME)
+    results_dir = bpy.path.abspath(RESULTS_DIR)
+    os.makedirs(results_dir, exist_ok=True)
+    return results_dir
 
 
 # --- HELPER FUNCTIONS ---
@@ -352,6 +349,8 @@ class GenerationContext:
     cameras: list = field(default_factory=list)
     # Index into `cameras` of where the camera object currently is
     current_camera_idx: int = -1
+    # Where renders are written (only used when config.render is True)
+    png_dir: str = None
 
 
 def prepare(config):
@@ -719,7 +718,7 @@ def build_header(ctx):
 
 def _render(ctx, cam_idx, filename):
     _move_camera(ctx, cam_idx)
-    ctx.scene.render.filepath = bpy.path.abspath(RESULTS_DIR + "/PNG/" + filename)
+    ctx.scene.render.filepath = os.path.join(ctx.png_dir, filename)
     bpy.ops.render.render(write_still=True)
 
 
@@ -795,13 +794,13 @@ def _restore_scene(ctx):
         print(f"[Gaze Dataset Creator] Cleanup warning: {_cleanup_err}")
 
 
-def generate_dataset(config, output_csv_path=None):
-    """Main function to generate the entire dataset."""
-    if output_csv_path is None:
-        output_csv_path = default_output_csv_path()
-    print(f"[Gaze Dataset Creator] Seed: {config.seed}")
-
-    ctx = prepare(config)
+def run_units(ctx, units, on_unit_done, should_stop=None):
+    """
+    Computes the given work units ((head_idx, gaze_row) pairs) and passes each result to
+    on_unit_done(unit, rows_by_camera, seconds). Checks should_stop() before every unit.
+    Returns True if every unit was computed, False if stopped early. The scene is restored
+    (neutral pose, camera location, character_dna auto-evaluation) also on errors.
+    """
     try:
         # Disable character_dna's automatic depsgraph-listener evaluation for the
         # duration of generation. With the armature in Pose Mode, that listener would
@@ -816,49 +815,67 @@ def generate_dataset(config, output_csv_path=None):
         # (~3ms/call, measured). The handle stays valid and reflects the latest state as
         # long as view_layer.update() runs before each read (which _evaluate_pose does).
         ctx.depsgraph = bpy.context.evaluated_depsgraph_get()
-        _write_dataset(ctx, output_csv_path)
+
+        for unit in units:
+            if should_stop is not None and should_stop():
+                return False
+            t0 = time.perf_counter()
+            rows_by_camera = process_unit(ctx, *unit)
+            on_unit_done(unit, rows_by_camera, time.perf_counter() - t0)
+        return True
     finally:
         _restore_scene(ctx)
 
 
-def _write_dataset(ctx, output_csv_path):
-    config = ctx.config
-    n_cameras = len(ctx.cameras)
-    n_heads = len(ctx.head_positions)
-    total_poses = n_heads * config.cols * config.rows * n_cameras
-    processed_poses = 0
-    print(f"\nStep 4: Starting dataset generation... {n_heads} head poses x {config.cols * config.rows} gaze samples "
-          f"x {n_cameras} cameras. Total poses to process: {total_poses}")
+def create_run(ctx, results_dir):
+    """Creates the run folder (see runstore.py) for a prepared context and returns its path."""
+    import runstore
+    from dataclasses import asdict
+    run_dir = runstore.create_run(
+        results_dir,
+        asdict(ctx.config),
+        build_header(ctx),
+        n_cameras=len(ctx.camera_positions),
+        n_heads=len(ctx.head_positions),
+        blend_file=bpy.data.filepath,
+    )
+    print(f"[Gaze Dataset Creator] New run: {run_dir}")
+    return run_dir
 
-    # Rows are produced pose by pose (all cameras at once) but the CSV is ordered camera by
-    # camera, as before: each camera's rows go to its own part file, concatenated at the end.
-    file_needs_header = not os.path.exists(output_csv_path) or os.path.getsize(output_csv_path) == 0
-    part_paths = [f"{output_csv_path}.cam{cam_idx}.part" for cam_idx in range(n_cameras)]
-    part_files = [open(path, mode='w', newline='') for path in part_paths]
+
+def generate_dataset(config, results_dir=None):
+    """Generates the whole dataset inside this Blender process. Returns the run folder;
+    the CSV is <run folder>/dataset_gaze.csv."""
+    import runstore
+    if results_dir is None:
+        results_dir = default_results_dir()
+    print(f"[Gaze Dataset Creator] Seed: {config.seed}")
+
+    ctx = prepare(config)
+    run_dir = create_run(ctx, results_dir)
+    ctx.png_dir = runstore.png_dir(run_dir)
+    manifest = runstore.load_manifest(run_dir)
+    units = runstore.all_units(manifest)
+    n_cameras = manifest["n_cameras"]
+    print(f"\nStep 4: Starting dataset generation... {manifest['n_heads']} head poses x "
+          f"{config.cols * config.rows} gaze samples x {n_cameras} cameras = "
+          f"{len(units) * config.cols * n_cameras} rows, in {len(units)} units.")
+
     t_start = time.perf_counter()
-    try:
-        writers = [csv.writer(f, delimiter=';') for f in part_files]
-        for head_idx in range(n_heads):
-            t0 = time.perf_counter()
-            for gaze_row in range(config.rows):
-                rows_by_camera = process_unit(ctx, head_idx, gaze_row)
-                for writer, rows in zip(writers, rows_by_camera):
-                    writer.writerows(rows)
-                    processed_poses += len(rows)
-            t1 = time.perf_counter()
-            progress = (processed_poses / total_poses) * 100 if total_poses else 100.0
-            print(f"  Head pose {head_idx + 1}/{n_heads} ({n_cameras} cameras) processed in {t1 - t0:.2f}s. Progress: {progress:.1f}%")
-    finally:
-        for f in part_files:
-            f.close()
+    head_seconds = 0.0
 
-    with open(output_csv_path, mode='a', newline='') as file:
-        if file_needs_header:
-            csv.writer(file, delimiter=';').writerow(build_header(ctx))
-    with open(output_csv_path, mode='ab') as out:
-        for path in part_paths:
-            with open(path, mode='rb') as part:
-                shutil.copyfileobj(part, out)
-            os.remove(path)
+    def on_unit_done(unit, rows_by_camera, seconds):
+        nonlocal head_seconds
+        runstore.write_unit(run_dir, unit, rows_by_camera)
+        head_seconds += seconds
+        head_idx, gaze_row = unit
+        if gaze_row == config.rows - 1:
+            done = runstore.count_done_units(run_dir)
+            print(f"  Head pose {head_idx + 1}/{manifest['n_heads']} ({n_cameras} cameras) processed in "
+                  f"{head_seconds:.2f}s. Progress: {done / len(units) * 100:.1f}%")
+            head_seconds = 0.0
 
+    run_units(ctx, units, on_unit_done)
+    output_csv_path = runstore.merge(run_dir)
     print(f"\n Dataset generation complete in {time.perf_counter() - t_start:.1f}s! Data saved to: {output_csv_path}")
+    return run_dir
