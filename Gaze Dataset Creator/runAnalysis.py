@@ -407,7 +407,9 @@ def _use_dna_files_next_to_blend(rig_inst):
         if os.path.isfile(candidate):
             setattr(rig_inst, attr, candidate)
             print(f"[Gaze Dataset Creator] {component} DNA file not found at '{path}': "
-                  f"using '{candidate}' next to the .blend file.")
+                  f"using '{candidate}' next to the .blend file. The character_dna warning printed while "
+                  f"loading the file (\"...is not a file. The Rig Instance ... will not be initialized\") "
+                  f"refers to the old path and can be ignored: the rig is initialized with this file.")
 
 
 def prepare(config):
