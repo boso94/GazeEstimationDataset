@@ -54,7 +54,7 @@ utility_scripts/           helper scripts (visual check of the dataset, landmark
 2. In Blender: **Edit → Preferences → Add-ons → Install from Disk** and select the zip. If an older version is installed, disable and remove it first.
 3. The panel appears in **3D Viewport → Sidebar (N key) → Gaze Dataset Creator**.
 
-To install from the command line, without the user interface, see [Installing on a server](#installing-on-a-server-without-a-user-interface).
+To install from the command line, without the user interface, see [Setting up a Linux server or VM](#setting-up-a-linux-server-or-vm).
 
 ## Scene preparation
 
@@ -160,7 +160,7 @@ blender -b scene.blend --python "<addon folder>/run_headless.py" -- --help
 |---|---|---|
 | macOS | `/Applications/Blender.app/Contents/MacOS/Blender` | `~/Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator` |
 | Windows | `C:\Program Files\Blender Foundation\Blender 5.1\blender.exe` | `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator` |
-| Linux | `blender` in the folder where you extracted the archive | `~/.config/blender/5.1/scripts/addons/Gaze Dataset Creator` |
+| Linux | `blender` in the folder where you extracted the archive | `~/.config/blender/5.1/scripts/addons/Gaze Dataset Creator`, or `<Blender folder>/portable/scripts/addons/Gaze Dataset Creator` in portable mode (see [Setting up a Linux server](#setting-up-a-linux-server-or-vm)) |
 
 ### Examples
 
@@ -176,10 +176,11 @@ blender -b scene.blend --python "<addon folder>/run_headless.py" -- --help
 & "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" -b "D:\projects\ada.blend" --python-exit-code 1 --python "$env:APPDATA\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator\run_headless.py" -- --new --workers 8
 ```
 
-**Linux**
+**Linux** (portable installation in `/home/gaze`, as in [Setting up a Linux server](#setting-up-a-linux-server-or-vm))
 
 ```bash
-~/blender-5.1.1-linux-x64/blender -b ~/projects/ada.blend --python-exit-code 1 --python ~/.config/blender/5.1/scripts/addons/"Gaze Dataset Creator"/run_headless.py -- --new --workers 32
+cd /home/gaze
+./blender-5.1.1-linux-x64/blender -b /home/gaze/scenes/Ada/ada.blend --python-exit-code 1 --python "/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 32
 ```
 
 To **resume** an interrupted run, use the same command with `--resume` instead of `--new`. The number of workers may differ from the previous session.
@@ -211,42 +212,124 @@ The terminal shows the progress of the generation:
 To keep the generation running when the SSH session ends, start it inside `tmux` (or `screen`), or with `nohup` and the output redirected to a file:
 
 ```bash
-nohup blender -b ada.blend --python-exit-code 1 --python ~/.config/blender/5.1/scripts/addons/"Gaze Dataset Creator"/run_headless.py -- --new --workers 32 > generation.log 2>&1 &
+cd /home/gaze
+nohup ./blender-5.1.1-linux-x64/blender -b /home/gaze/scenes/Ada/ada.blend --python-exit-code 1 --python "/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 32 > generation.log 2>&1 &
 tail -f generation.log
 ```
+
+With `tmux`: start a session with `tmux new -s gaze`, run the command inside it, detach with `Ctrl+B` then `D`, and come back later with `tmux attach -t gaze`.
 
 Progress is written to the log line by line. To pause a generation started with `nohup`:
 - `kill -INT <pid>`, equivalent to Ctrl+C;
 - or create the `STOP` file in the run folder.
 
-### Installing on a server without a user interface
+### Setting up a Linux server or VM
 
-A Linux server or VM does not need a desktop: just extract the Blender archive for Linux. The executable still requires some system graphics libraries even in `-b` mode (for example `libGL`, `libX11`, `libXi`, `libXrender`, `libxkbcommon`, `libSM`); install them with your distribution's package manager.
+A Linux server or VM does not need a desktop or an installer: Blender for Linux is an archive to extract. The setup below keeps **everything in one work folder**: Blender, its preferences and installed add-ons, the add-on zips and the scenes to process. It uses Blender's *portable* mode: when a folder named `portable` exists next to the Blender executable, Blender stores its preferences, add-ons and extensions there instead of in the user's home folder.
 
-The addon and the extension can be installed from the command line:
+The commands assume Ubuntu or Debian and the work folder `/home/gaze`; adapt them as needed. This procedure was verified on an Ubuntu VM.
 
-```bash
-# Gaze Dataset Creator (zip created as in "Installation")
-blender -b --python-expr "import bpy; bpy.ops.preferences.addon_install(filepath='/path/to/gaze_dataset_creator.zip', enable_on_install=True); bpy.ops.wm.save_userpref()"
-
-# character_dna (extension, MetaHuman only)
-blender -c extension install-file -r user_default -e /path/to/character_dna.zip
+```
+/home/gaze/
+  blender-5.1.1-linux-x64/         Blender
+    blender                        the executable
+    portable/                      preferences, add-ons and extensions of this Blender
+  gaze_dataset_creator.zip
+  character_dna.zip
+  ada.zip                          a scene to process: ada.blend + head.dna + body.dna
+  scenes/Ada/                      the extracted scene; Results/ is created here
 ```
 
-To check that the addon is enabled:
+**1. On your computer: prepare the zips.** The add-on, as in [Installation](#installation):
 
 ```bash
-blender -b --python-expr "import addon_utils; print(addon_utils.check('Gaze Dataset Creator'))"
+zip -r gaze_dataset_creator.zip "Gaze Dataset Creator" -x "*/__pycache__/*" "*/.DS_Store"
 ```
 
-It must print `(True, True)`.
-
-If you no longer have the original `character_dna` zip, you can rebuild it from the folder where the extension is installed on another machine (it contains the native libraries for Windows, macOS and Linux). For example, on macOS:
+The `character_dna` extension: use its original zip or rebuild it from the folder where it is installed. The installed folder contains the native libraries for Windows, macOS and Linux. For example, on macOS:
 
 ```bash
 cd ~/"Library/Application Support/Blender/5.1/extensions/user_default/character_dna"
 zip -r ~/character_dna.zip . -x "*__pycache__*" "*.DS_Store"
 ```
+
+The scene: a folder with the `.blend` file and its DNA files (see [Moving a MetaHuman scene to another machine](#moving-a-metahuman-scene-to-another-machine)), saved with the panel settings you want to generate:
+
+```bash
+zip -r ada.zip Ada
+```
+
+Copy the zips to the server:
+
+```bash
+scp gaze_dataset_creator.zip character_dna.zip ada.zip user@server:/home/gaze/
+```
+
+**2. On the server: install Blender.** System libraries that Blender needs even in background mode, and the tools used below:
+
+```bash
+sudo apt update && sudo apt install -y wget xz-utils unzip libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1
+```
+
+Download and extract Blender in the work folder, using the same version as on the computer where the scene was made, then enable portable mode:
+
+```bash
+mkdir -p /home/gaze && cd /home/gaze
+wget https://download.blender.org/release/Blender5.1/blender-5.1.1-linux-x64.tar.xz
+tar -xf blender-5.1.1-linux-x64.tar.xz && rm blender-5.1.1-linux-x64.tar.xz
+mkdir blender-5.1.1-linux-x64/portable
+```
+
+Check that Blender and its Python start, and that it uses the portable folder:
+
+```bash
+./blender-5.1.1-linux-x64/blender -b --python-expr "import bpy, sys; print('PYTHON OK', sys.version.split()[0]); print('USER RESOURCES:', bpy.utils.resource_path('USER'))"
+```
+
+It must print `USER RESOURCES: /home/gaze/blender-5.1.1-linux-x64/portable`. If Blender reports `error while loading shared libraries: libXxx.so.N`, a system library is missing: install the package that provides it.
+
+**3. Install the add-ons** (from `/home/gaze`):
+
+```bash
+./blender-5.1.1-linux-x64/blender -b --python-expr "import bpy; bpy.ops.preferences.addon_install(filepath='/home/gaze/gaze_dataset_creator.zip', enable_on_install=True); bpy.ops.wm.save_userpref()"
+./blender-5.1.1-linux-x64/blender -c extension install-file -r user_default -e /home/gaze/character_dna.zip
+```
+
+Two different commands are needed because Gaze Dataset Creator is a classic add-on (installed through Python, then the preferences are saved so it stays enabled), while `character_dna` is an *extension* (Blender 4.2+), which has its own command-line tool. Check both:
+
+```bash
+./blender-5.1.1-linux-x64/blender -b --python-expr "import addon_utils, bpy; print('GDC', addon_utils.check('Gaze Dataset Creator')); print('DNA', [m for m in bpy.context.preferences.addons.keys() if 'character_dna' in m]); print('ADDONS', bpy.utils.user_resource('SCRIPTS', path='addons'))"
+```
+
+Expected output:
+
+```
+GDC (True, True)
+DNA ['bl_ext.user_default.character_dna']
+ADDONS /home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons
+```
+
+**4. Extract the scene and generate:**
+
+```bash
+unzip ada.zip -d scenes
+nproc && free -m
+./blender-5.1.1-linux-x64/blender -b /home/gaze/scenes/Ada/ada.blend --python-exit-code 1 --python "/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 4
+```
+
+Choose `--workers` from the number of cores (`nproc`) and the available memory (`free -m`), counting about 0.5 GB per worker with a MetaHuman; a warning is printed if they may not fit. The output should include:
+
+- *"head DNA file not found at '…': using '/home/gaze/scenes/Ada/head.dna' next to the .blend file"* (and the same for `body`), if the `.blend` file stores paths of another machine;
+- `character_dna rig instance found: OK`;
+- the progress, then `Run complete: /home/gaze/scenes/Ada/Results/<run>/dataset_gaze.csv`.
+
+Copy the result back with `scp`, for example:
+
+```bash
+scp -r user@server:/home/gaze/scenes/Ada/Results ./
+```
+
+For long runs, see [Long runs on a server](#long-runs-on-a-server).
 
 ### Moving a MetaHuman scene to another machine
 
@@ -307,6 +390,8 @@ Setting `USE_MAT_REPRESENTATION = False` in `runAnalysis.py` writes the head rot
 
 The seed of each run is drawn at random and saved in `manifest.json`. With the same settings, scene and seed, the CSV is identical byte for byte, regardless of the number of workers and of interruptions. With randomization set to 0, the result does not depend on the seed.
 
+This holds on the same machine, or on machines with the same processor architecture. Between different architectures (for example an Apple silicon Mac and an x86 Linux server), the mesh deformation is computed with floating-point libraries built for each architecture. As a result, the last digit of some landmark pixel coordinates can differ by ±0.001 pixels; in a test, 1.7% of the landmark values were affected. Gaze directions, head poses and camera intrinsics were identical. The run fingerprint is the same, so a run can be started on one machine and resumed on another.
+
 ## Performance
 
 Measured on a MacBook Pro M4 Pro (8 performance + 4 efficiency cores), with the Ada MetaHuman, 25 cameras and 1000 work units (300,000 rows). Times include starting the processes and writing the final CSV.
@@ -326,7 +411,6 @@ Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than pro
 
 ## Known limitations
 
-- **Linux VM**: moving a MetaHuman scene with its DNA files, and running `character_dna` on Linux, have been prepared and tested on macOS, but not yet on an actual Linux machine.
 - **Rendering** uses EEVEE, which needs a graphics context (GPU). On a server without a user interface, generate the CSV only.
-- Headless mode and parallel generation have been verified on macOS. Windows and Linux are supported by the code but not yet tested in practice; in particular, Ctrl+C on Windows has not been tried, while the `STOP` file works on every system.
+- Headless mode and parallel generation have been verified on macOS and on an x86 Linux VM (Ubuntu). Windows is supported by the code but has not been tested in practice for parallel and headless generation; in particular, Ctrl+C on Windows has not been tried, while the `STOP` file works on every system.
 - A run started with one version of the addon **cannot be resumed with a different version**. This is intentional, so that one dataset never mixes data produced by different code.
