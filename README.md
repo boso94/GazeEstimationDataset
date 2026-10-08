@@ -142,7 +142,7 @@ blender -b scene.blend --python-exit-code 1 --python "<addon folder>/run_headles
 | `--resume` | Resume the most recent incomplete run with the same settings and scene. If there is no compatible run, explains what differs |
 | `--workers N` | Number of parallel processes. Default: performance cores on Apple silicon, half the CPUs elsewhere |
 | `--results-dir DIR` | Where runs are created (default: the `Results` folder next to the `.blend` file) |
-| `--dna-dir DIR` | Folder containing the MetaHuman DNA files (`head.dna`, `body.dna`), when the paths saved in the `.blend` file do not exist on this machine. See [Moving a MetaHuman scene to another machine](#moving-a-metahuman-scene-to-another-machine) |
+| `--dna-dir DIR` | Folder containing the MetaHuman DNA files (`head.dna`, `body.dna`), when the paths saved in the `.blend` file do not exist on this machine. Not needed if the DNA files are next to the `.blend` file. See [Moving a MetaHuman scene to another machine](#moving-a-metahuman-scene-to-another-machine) |
 
 **Exactly one** of `--new` and `--resume` is required, so restarting or resuming is always an explicit choice. With `--new`, if a compatible incomplete run already exists, you are told (*"use --resume to continue it instead"*), but a new run is started anyway.
 
@@ -261,10 +261,13 @@ ada/
   body.dna
 ```
 
-Then use either of these:
+That is all: no options are needed. The DNA files are looked for, in this order:
 
-- **Relative paths (recommended).** Before copying the folder, set the DNA paths in the `character_dna` panel to `//head.dna` and `//body.dna` (relative to the `.blend` file) and save. The folder then works on any machine, with no options needed.
-- **`--dna-dir`.** Keep the paths saved in the `.blend` file and tell `run_headless.py` where the DNA files are on this machine: `--dna-dir ~/ada`. Only the file names saved in the `.blend` file are used.
+1. in the folder given with `--dna-dir`, if any;
+2. at the paths saved in the `.blend` file (absolute, or relative such as `//head.dna`);
+3. next to the `.blend` file, with the same file names as the saved paths. The terminal shows which file is used (*"head DNA file not found at '…': using '…' next to the .blend file"*).
+
+Use `--dna-dir` only when the DNA files are in a different folder from the `.blend` file, e.g. `--dna-dir ~/dna/ada`.
 
 The `face_board.blend` path that Blender lists among the external files of a MetaHuman scene is not needed: the face board data was copied into the `.blend` file when the character was created.
 

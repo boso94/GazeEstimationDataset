@@ -390,6 +390,26 @@ def set_dna_dir(dna_dir):
                 print(f"[Gaze Dataset Creator] {rig_inst.name} {attr}: {new}")
 
 
+def _use_dna_files_next_to_blend(rig_inst):
+    """
+    If a DNA file path saved in the rig instance does not exist on this machine (e.g. an absolute
+    path of the computer where the scene was made) but a file with the same name is next to the
+    .blend file, use that one. Lets a folder with the .blend and its DNA files be moved anywhere.
+    """
+    blend_dir = os.path.dirname(bpy.data.filepath)
+    if not blend_dir:
+        return
+    for component, attr in (("head", "head_dna_file_path"), ("body", "body_dna_file_path")):
+        path = getattr(rig_inst, attr, "")
+        if not path or getattr(rig_inst, f"{component}_valid", True):
+            continue
+        candidate = os.path.join(blend_dir, os.path.basename(bpy.path.abspath(path)))
+        if os.path.isfile(candidate):
+            setattr(rig_inst, attr, candidate)
+            print(f"[Gaze Dataset Creator] {component} DNA file not found at '{path}': "
+                  f"using '{candidate}' next to the .blend file.")
+
+
 def prepare(config):
     """Looks up and validates every Blender object the run needs. Does not modify the scene
     except for switching the eye controller armature to Pose Mode."""
@@ -490,6 +510,7 @@ def prepare(config):
             f"then press Generate Dataset again."
         )
     if rig_inst is not None:
+        _use_dna_files_next_to_blend(rig_inst)
         # Without its DNA files the rig instance is never initialized and evaluate() silently
         # does nothing: the eyes would stay still for the whole dataset.
         for component, path_attr in (("head", "head_dna_file_path"), ("body", "body_dna_file_path")):
@@ -499,9 +520,9 @@ def prepare(config):
             raise RuntimeError(
                 f"[Gaze Dataset Creator] The {component} DNA file of rig instance '{rig_inst.name}' was not found:\n"
                 f"  path: '{path}' -> '{bpy.path.abspath(path) if path else ''}'\n"
-                f"  Without it character_dna cannot move the eyes. Fix: set the {component.capitalize()} DNA File "
-                f"in the character_dna panel (a path relative to the .blend, e.g. //{component}.dna, keeps working "
-                f"when the folder is moved), or use run_headless.py --dna-dir <folder with the .dna files>.")
+                f"  It was not found next to the .blend file either. Without it character_dna cannot move the eyes.\n"
+                f"  Fix: put the DNA file next to the .blend file, set the {component.capitalize()} DNA File in the "
+                f"character_dna panel, or use run_headless.py --dna-dir <folder with the .dna files>.")
         print(f"[Gaze Dataset Creator] character_dna rig instance found: OK")
     else:
         print(f"[Gaze Dataset Creator] character_dna not present, skipping DNA evaluation (MB Lab mode)")
