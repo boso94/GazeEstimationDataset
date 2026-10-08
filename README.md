@@ -405,7 +405,7 @@ Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than pro
 
 ## Utility scripts
 
-- **`utility_scripts/visualize_dataset.py`**: visual check of the dataset outside Blender (`pip install matplotlib pandas Pillow`). For each row it draws the landmarks and the gaze arrow, optionally over the PNG renders, and saves a summary collage. Set the paths (`CSV_PATH`, `OUTPUT_DIR`, `PNG_DIR`) at the top of the file, then run `python visualize_dataset.py`.
+- **`utility_scripts/visualize_dataset.py`**: visual check of the dataset outside Blender. Install its dependencies with `pip install -r utility_scripts/requirements.txt`. For each row it draws the landmarks and the gaze arrow, optionally over the PNG renders, and saves a summary collage. Set the paths (`CSV_PATH`, `OUTPUT_DIR`, `PNG_DIR`) at the top of the file, then run `python visualize_dataset.py`.
 - **`utility_scripts/landmark_metahuman`**, **`vertexGroups.txt`**: lists of vertex and landmark indices used to build `config.py`.
 - **`utility_scripts/checkCentri.py`**, **`head_rotation.py`**, **`printer.py`**: small scripts to run from Blender's Text Editor to check vertex groups and head rotations.
 
