@@ -307,39 +307,16 @@ class CS_OT_GenerateDataset(bpy.types.Operator):
             return {'CANCELLED'}
 
         try:
-            # Aggiorna i parametri nel modulo
-            runAnalysis.RENDER = props.render
-            runAnalysis.maxGazeRand = props.gaze_randomness
-            runAnalysis.maxHeadRand = props.head_randomness
-            runAnalysis.yaw_range = props.yaw
-            runAnalysis.pitch_range = props.pitch
-            runAnalysis.yaw_cols = props.yaw_steps
-            runAnalysis.pitch_cols = props.pitch_steps
-
-            # Pre-calcolo argomenti
-            mediapipe = config.loadMediaPipeIndex(props.human)
-            left_eye, right_eye = config.loadEyeCenter(props.human)
-            char_rig, eye_rig, head_rig, lar, alt, body_rig = config.loadAnalysisSetup(props.human)
-            if props.human.endswith("_head_lod0_mesh"):
-                prefix = props.human.removesuffix("_head_lod0_mesh")
-                eye_right_obj = prefix + "_eyeRight_lod0_mesh"
-                eye_left_obj  = prefix + "_eyeLeft_lod0_mesh"
-            else:
-                eye_right_obj = None
-                eye_left_obj  = None
+            addon_version = ".".join(str(v) for v in bl_info["version"])
+            gen_config = runAnalysis.build_config(props, addon_version)
 
             # Esecuzione differita FUORI dall'operator context:
             # il rig MetaHuman (face_gui â†’ body_rig) non propaga le modifiche pose
             # durante un operator.execute(). Lo facciamo girare nel normale update loop
             # tramite app.timers, equivalente all'esecuzione di uno script standalone.
-            args = (props.human, mediapipe, left_eye, right_eye, char_rig, eye_rig,
-                    head_rig, lar, alt, props.use_testing, props.col, props.row,
-                    props.pre_pose, props.gaze_uniform_sampling, body_rig,
-                    eye_right_obj, eye_left_obj)
-
             def _deferred():
                 try:
-                    runAnalysis.generate_dataset(*args)
+                    runAnalysis.generate_dataset(gen_config)
                     print("[Gaze Dataset Creator] Dataset generation complete")
                 except Exception as e:
                     # Full traceback: the bare message alone does not tell which line failed.

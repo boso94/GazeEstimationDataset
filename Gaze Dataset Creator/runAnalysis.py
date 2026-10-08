@@ -1,33 +1,28 @@
 import bpy
-import mathutils
-import bpy_extras
 import csv
 import os
+import shutil
 import time
-from mathutils import Vector, Quaternion
 import random
+from dataclasses import dataclass, field
 from math import radians
+from mathutils import Vector
 from intrinsic_matrix import get_calibration_matrix_K
+
+# NOTE: nothing in this module may touch bpy.data at import time. The addon imports it
+# while Blender is registering add-ons, when bpy.data is a restricted placeholder
+# (_RestrictData) and e.g. bpy.data.filepath does not exist yet.
 
 # --- CONFIGURATION ---
 # Set to True to use the MATRIX representation for head pose, False for Quaternions.
 # MATRIX representation is often better for neural networks.
 USE_MAT_REPRESENTATION = True
 
-# Set true to run a test analysis, False for a complete analysis
-#USE_TESTING = True
+# Output folder, relative to the .blend file
+RESULTS_DIR = "//Results"
+OUTPUT_CSV_NAME = "dataset_gaze.csv"
 
-# Set True to render the images, False otherwise
-RENDER = False
-
-blend_path = "//Results"
-if os.path.exists(bpy.path.abspath(blend_path)) != True:
-    os.mkdir(bpy.path.abspath(blend_path))
-    os.mkdir(bpy.path.abspath(blend_path + "/CSV"))
-    os.mkdir(bpy.path.abspath(blend_path + "/PNG"))
-output_csv_path = bpy.path.abspath(blend_path + "/CSV/dataset_gaze.csv")
-
-# --- VARIABILI --- 
+# --- VARIABILI ---
 
 # Nome del vertex group dell'occhio destro
 group_right = "InternoOcchioDestro"
@@ -37,20 +32,116 @@ group_left = "InternoOcchioSinistro"
 landmark_group_name = "LandmarksCompleto"
 # Nome dell'oggetto che contiene le posizioni delle camere
 camera_positions_object = "SferaCamere"
-# Max amount di randomness per lo sguardo
-maxGazeRand = 0.0
-# Max amount di randomness per la testa
-maxHeadRand = 0.0
 
-# --- DATI RELATIVI A YAW E PITCH ---
-
-yaw_range = 90.0
-pitch_range = 90.0
-
-yaw_cols = 2
-pitch_cols = 2
+# Max allowed difference between a camera's precomputed world matrix and the one Blender
+# evaluates during generation (see _check_camera_matrices_unchanged).
+CAMERA_MATRIX_TOLERANCE = 1e-5
 
 # --- FINE ---
+
+
+# --- GENERATION CONFIG ---
+
+@dataclass
+class GenerationConfig:
+    """Every parameter that determines the generated data. JSON-serializable via dataclasses.asdict()."""
+    character_name: str
+    mediapipe_indices: list
+    eye_left_idx: int
+    eye_right_idx: int
+    character_rig: str
+    controller: str
+    head_bone_name: str
+    larghezza: float
+    altezza: float
+    body_rig: str | None
+    eye_right_object: str | None
+    eye_left_object: str | None
+    use_testing: bool
+    cols: int
+    rows: int
+    yaw_range: float
+    pitch_range: float
+    yaw_cols: int
+    pitch_cols: int
+    max_gaze_rand: float
+    max_head_rand: float
+    gaze_uniform_sampling: bool
+    render: bool
+    pre_pose: bool
+    use_mat_representation: bool
+    seed: int
+    addon_version: str
+
+
+def build_config(props, addon_version, seed=None):
+    """Builds a GenerationConfig from the addon panel properties (scene.cs_props)."""
+    import config as character_config
+
+    human = props.human
+    mediapipe = character_config.loadMediaPipeIndex(human)
+    eye_center = character_config.loadEyeCenter(human)
+    analysis_setup = character_config.loadAnalysisSetup(human)
+    if mediapipe is None or eye_center is None or analysis_setup is None:
+        raise ValueError(
+            f"Character '{human}' is not supported by config.py (expected 'mb_male', 'mb_female' "
+            f"or a name ending with '_head_lod0_mesh'). Check the Mesh field in the panel.")
+    left_eye, right_eye = eye_center
+    char_rig, controller, head_bone, larghezza, altezza, body_rig = analysis_setup
+
+    if human.endswith("_head_lod0_mesh"):
+        prefix = human.removesuffix("_head_lod0_mesh")
+        eye_right_obj = prefix + "_eyeRight_lod0_mesh"
+        eye_left_obj = prefix + "_eyeLeft_lod0_mesh"
+    else:
+        eye_right_obj = None
+        eye_left_obj = None
+
+    if seed is None:
+        seed = random.SystemRandom().randrange(2 ** 32)
+
+    return GenerationConfig(
+        character_name=human,
+        mediapipe_indices=list(mediapipe),
+        eye_left_idx=left_eye,
+        eye_right_idx=right_eye,
+        character_rig=char_rig,
+        controller=controller,
+        head_bone_name=head_bone,
+        larghezza=larghezza,
+        altezza=altezza,
+        body_rig=body_rig,
+        eye_right_object=eye_right_obj,
+        eye_left_object=eye_left_obj,
+        use_testing=props.use_testing,
+        cols=props.col,
+        rows=props.row,
+        yaw_range=props.yaw,
+        pitch_range=props.pitch,
+        yaw_cols=props.yaw_steps,
+        pitch_cols=props.pitch_steps,
+        max_gaze_rand=props.gaze_randomness,
+        max_head_rand=props.head_randomness,
+        gaze_uniform_sampling=props.gaze_uniform_sampling,
+        render=props.render,
+        pre_pose=props.pre_pose,
+        use_mat_representation=USE_MAT_REPRESENTATION,
+        seed=seed,
+        addon_version=addon_version,
+    )
+
+
+def default_output_csv_path():
+    """Returns //Results/CSV/dataset_gaze.csv, creating the Results folders if needed."""
+    if not bpy.data.filepath:
+        raise RuntimeError(
+            "The .blend file has never been saved: results are written next to it (//Results). "
+            "Save the file, then press Generate Dataset again.")
+    base = bpy.path.abspath(RESULTS_DIR)
+    os.makedirs(os.path.join(base, "CSV"), exist_ok=True)
+    os.makedirs(os.path.join(base, "PNG"), exist_ok=True)
+    return os.path.join(base, "CSV", OUTPUT_CSV_NAME)
+
 
 # --- HELPER FUNCTIONS ---
 def collect_group_indices(obj, group_name):
@@ -69,10 +160,10 @@ def compute_group_center_world(obj_eval, mesh_eval, indices):
     return sum(coords, Vector((0, 0, 0))) / len(coords)
 
 
-def get_head_pose_relative_to_camera(camera, armature, bone_name):
+def get_head_pose_relative_to_camera(camera_matrix_world, armature, bone_name):
     """
-    Calculates the head's rotation relative to the camera.
-    Returns both the normalized quaternion and the 9D representation.
+    Calculates the head's rotation relative to a camera, given the camera's world matrix.
+    Returns the normalized quaternion, the 9D representation and the translation vector.
     """
     bone = armature.pose.bones.get(bone_name)
     if not bone:
@@ -81,7 +172,7 @@ def get_head_pose_relative_to_camera(camera, armature, bone_name):
 
     # Calculate the bone's transformation matrix in camera space
     bone_world_matrix = armature.matrix_world @ bone.matrix
-    bone_in_camera_space = camera.matrix_world.inverted() @ bone_world_matrix
+    bone_in_camera_space = camera_matrix_world.inverted() @ bone_world_matrix
 
     # --- Extract Quaternion ---
     q = bone_in_camera_space.to_quaternion()
@@ -98,19 +189,48 @@ def get_head_pose_relative_to_camera(camera, armature, bone_name):
 
     return q, representation_9d, tvec
 
+
+def project_to_camera_view(view, coord):
+    """
+    Same result as bpy_extras.object_utils.world_to_camera_view(scene, camera, coord), but
+    uses the matrices precomputed in CameraView instead of reading the camera object, so all
+    camera positions can be projected without moving the camera. The arithmetic mirrors the
+    Blender implementation step by step, so the output is bit-identical.
+    """
+    co_local = view.matrix_world_normalized_inv @ coord
+    z = -co_local.z
+
+    frame = view.frame
+    if not view.is_ortho:
+        if z == 0.0:
+            return Vector((0.5, 0.5, 0.0))
+        else:
+            frame = [-(v / (v.z / z)) for v in frame]
+
+    min_x, max_x = frame[2].x, frame[1].x
+    min_y, max_y = frame[1].y, frame[0].y
+
+    x = (co_local.x - min_x) / (max_x - min_x)
+    y = (co_local.y - min_y) / (max_y - min_y)
+
+    return Vector((x, y, z))
+
+
 def get_vertex_group_indexes(character, landmark_group):
-    
+
     umano = bpy.data.objects.get(character)
-    vg = umano.vertex_groups[landmark_group]
+    vg = umano.vertex_groups.get(landmark_group)
+    if vg is None:
+        raise NameError(f"Vertex group '{landmark_group}' not found on '{character}'. Did you run Setup Character?")
     landmark_indices = []
-    
+
     for v in umano.data.vertices:
         for g in v.groups:
             if g.group == vg.index:
                 landmark_indices.append(v.index)
-    
+
     return landmark_indices
-    
+
 def get_single_vgroup_vertex_world_coords(character, vgroup):
 
     obj = bpy.data.objects.get(character)
@@ -143,49 +263,130 @@ def get_single_vgroup_vertex_world_coords(character, vgroup):
     v = obj.data.vertices[indices[0]]
     world_co = obj.matrix_world @ v.co
     return world_co
-    
-def moveRandom(coord, ceil):
-    range = random.uniform(-ceil,ceil)
+
+def moveRandom(coord, ceil, rng):
+    range = rng.uniform(-ceil,ceil)
     return coord * (1 + range)
+
+
+# --- SAMPLING ---
+# Every random draw comes from a generator seeded with (config.seed, what is being sampled),
+# never from the global `random` state. The same config therefore always yields the same
+# poses, regardless of which process computes them or in which order (needed to split
+# the work across processes and to resume an interrupted run).
+
+def compute_head_positions(config):
+    """(yaw, pitch, roll) in degrees for every head pose, shared by all cameras."""
+    rng = random.Random(f"{config.seed}:head")
+    yaw_min, pitch_min = -config.yaw_range / 2, -config.pitch_range / 2
+    yaw_step = config.yaw_range / (config.yaw_cols - 1) if config.yaw_cols > 1 else 0
+    pitch_step = config.pitch_range / (config.pitch_cols - 1) if config.pitch_cols > 1 else 0
+    return [(moveRandom(yaw_min + yaw_col * yaw_step, config.max_head_rand, rng),
+             moveRandom(pitch_min + pitch_col * pitch_step, config.max_head_rand, rng), 0)
+            for yaw_col in range(config.yaw_cols) for pitch_col in range(config.pitch_cols)]
+
+
+def compute_gaze_positions(config, head_idx):
+    """CTRL eye controller locations for every gaze sample of one head pose (rows * cols, row-major)."""
+    rng = random.Random(f"{config.seed}:gaze:{head_idx}")
+    larghezza, altezza = config.larghezza, config.altezza
+    x_min, y_min = -larghezza / 2, -altezza / 2
+    if config.gaze_uniform_sampling:
+        # Uniform random sampling: cols * rows samples over [-larghezza/2, larghezza/2] x [-altezza/2, altezza/2]
+        return [(rng.uniform(x_min, x_min + larghezza), rng.uniform(y_min, y_min + altezza), 0)
+                for _ in range(config.cols * config.rows)]
+    # Grid-based sampling with randomness
+    x_step = larghezza / (config.cols - 1) if config.cols > 1 else 0
+    y_step = altezza / (config.rows - 1) if config.rows > 1 else 0
+    return [(moveRandom(x_min + col * x_step, config.max_gaze_rand, rng),
+             moveRandom(y_min + row * y_step, config.max_gaze_rand, rng), 0)
+            for row in range(config.rows) for col in range(config.cols)]
+
 
 # --- MAIN SCRIPT LOGIC ---
 
-def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_right_idx, character_rig, controller, head_bone_name, larghezza, altezza, USE_TESTING, colonne, righe, PRE_POSE, gaze_uniform_sampling, body_rig=None, eye_right_object=None, eye_left_object=None):
-    """Main function to generate the entire dataset."""
+@dataclass
+class CameraView:
+    """One camera position on the sphere, with the matrices needed to project onto it."""
+    position: Vector
+    matrix_world: object
+    matrix_world_inv: object             # for head pose (camera.matrix_world.inverted())
+    matrix_world_normalized_inv: object  # for projection (as world_to_camera_view does)
+    rotation_inv: object                 # for the gaze vector (matrix_world.inverted().to_3x3())
+    frame: list                          # camera.data.view_frame(scene)[:3]
+    is_ortho: bool
+
+
+@dataclass
+class GenerationContext:
+    """Blender objects and precomputed data shared by every work unit of a run."""
+    config: GenerationConfig
+    scene: object
+    camera: object
+    obj: object
+    obj_eye_right: object
+    obj_eye_left: object
+    head_armature: object
+    pose_controller: object
+    head_controller: object
+    rig_inst: object
+    dna_wm_props: object
+    camera_positions: list
+    landmark_indices: list
+    pupil_right_indices: list
+    pupil_left_indices: list
+    landmark_map: dict
+    pupil_right_map: dict
+    pupil_left_map: dict
+    right_eye_center_indices: list
+    left_eye_center_indices: list
+    width: float
+    height: float
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    head_positions: list
+    original_camera_location: Vector
+    depsgraph: object = None
+    cameras: list = field(default_factory=list)
+    # Index into `cameras` of where the camera object currently is
+    current_camera_idx: int = -1
+
+
+def prepare(config):
+    """Looks up and validates every Blender object the run needs. Does not modify the scene
+    except for switching the eye controller armature to Pose Mode."""
     scene = bpy.context.scene
     camera = scene.camera
-    
-    if USE_TESTING:
-        cols = colonne
-        rows = righe
+
+    if config.use_testing:
         camera_positions_group = "FixedCamera"
     else:
         camera_positions_group = "PosizioniCamera"
-        cols = colonne
-        rows = righe 
 
     # --- 1. GET BLENDER OBJECTS (with safety checks) ---
     print("Step 1: Verifying objects in the scene...")
-    obj = bpy.data.objects.get(character_name)
+    obj = bpy.data.objects.get(config.character_name)
     if not obj:
         raise NameError(
-            f"Character mesh '{character_name}' not found. Please check the name in the CONFIGURATION section.")
-            
-    armatureController = bpy.data.objects.get(character_rig)
-    if not armatureController:
-        raise NameError(f"Controller armature '{character_rig}' not found.")
+            f"Character mesh '{config.character_name}' not found. Please check the name in the CONFIGURATION section.")
 
-    head_armature_name = body_rig if body_rig is not None else character_rig
+    armatureController = bpy.data.objects.get(config.character_rig)
+    if not armatureController:
+        raise NameError(f"Controller armature '{config.character_rig}' not found.")
+
+    head_armature_name = config.body_rig if config.body_rig is not None else config.character_rig
     head_armature = bpy.data.objects.get(head_armature_name)
     if not head_armature:
         raise NameError(f"Head armature '{head_armature_name}' not found.")
 
-    obj_eye_right = bpy.data.objects.get(eye_right_object) if eye_right_object else None
-    obj_eye_left  = bpy.data.objects.get(eye_left_object)  if eye_left_object  else None
-    if eye_right_object and not obj_eye_right:
-        raise NameError(f"Eye right mesh '{eye_right_object}' not found.")
-    if eye_left_object and not obj_eye_left:
-        raise NameError(f"Eye left mesh '{eye_left_object}' not found.")
+    obj_eye_right = bpy.data.objects.get(config.eye_right_object) if config.eye_right_object else None
+    obj_eye_left  = bpy.data.objects.get(config.eye_left_object)  if config.eye_left_object  else None
+    if config.eye_right_object and not obj_eye_right:
+        raise NameError(f"Eye right mesh '{config.eye_right_object}' not found.")
+    if config.eye_left_object and not obj_eye_left:
+        raise NameError(f"Eye left mesh '{config.eye_left_object}' not found.")
 
     sfera = bpy.data.objects.get(camera_positions_object)
     if not sfera:
@@ -214,9 +415,9 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     if bpy.context.object.mode != 'POSE':
         bpy.ops.object.mode_set(mode='POSE')
 
-    poseController = armatureController.pose.bones.get(controller)
+    poseController = armatureController.pose.bones.get(config.controller)
     if not poseController:
-        raise NameError(f"Pose bone '{controller}' not found in armature '{character_rig}'.")
+        raise NameError(f"Pose bone '{config.controller}' not found in armature '{config.character_rig}'.")
 
     # For MetaHuman: find the character_dna rig instance that drives mesh deformation.
     # The character_dna addon intercepts interactive bone moves via depsgraph_update_post,
@@ -252,7 +453,7 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
             _scene_props = getattr(bpy.context.scene, _ToolInfo.NAME, None)
             if _scene_props:
                 for _ri in _scene_props.rig_instance_list:
-                    if _ri.face_board and _ri.face_board.name == character_rig:
+                    if _ri.face_board and _ri.face_board.name == config.character_rig:
                         rig_inst = _ri
                         break
             if rig_inst is not None:
@@ -265,67 +466,49 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     # Fail loudly here rather than producing quietly wrong data.
     # If this fires, open the face_gui in the viewport (select it, enter Pose Mode)
     # to force character_dna to register the rig instance, then retry.
-    is_metahuman = character_name.endswith("_head_lod0_mesh")
+    is_metahuman = config.character_name.endswith("_head_lod0_mesh")
     if is_metahuman and rig_inst is None:
         raise RuntimeError(
-            f"[Gaze Dataset Creator] character_dna rig instance not found for '{character_rig}'.\n"
+            f"[Gaze Dataset Creator] character_dna rig instance not found for '{config.character_rig}'.\n"
             f"  character_dna is not installed/enabled, or has not yet registered this rig.\n"
-            f"  Fix: select '{character_rig}' in the viewport, enter Pose Mode once, "
+            f"  Fix: select '{config.character_rig}' in the viewport, enter Pose Mode once, "
             f"then press Generate Dataset again."
         )
     if rig_inst is not None:
         print(f"[Gaze Dataset Creator] character_dna rig instance found: OK")
-        # Disable character_dna's automatic depsgraph-listener evaluation for the
-        # duration of generation. With the armature in Pose Mode, that listener would
-        # otherwise re-run a full RigLogic solve on every view_layer.update() in addition
-        # to our own explicit evaluate() call below — doubling DNA evaluation cost for
-        # work we already trigger ourselves. Restored to True once generation finishes.
-        rig_inst.auto_evaluate = False
     else:
         print(f"[Gaze Dataset Creator] character_dna not present, skipping DNA evaluation (MB Lab mode)")
 
-    headController = head_armature.pose.bones.get(head_bone_name)
-    
-    if not head_armature.pose.bones.get(head_bone_name):
-        raise NameError(f"Head bone '{head_bone_name}' not found in armature '{character_rig}'.")
+    headController = head_armature.pose.bones.get(config.head_bone_name)
+    if not headController:
+        raise NameError(f"Head bone '{config.head_bone_name}' not found in armature '{head_armature_name}'.")
     print("...setup complete.")
 
-    # --- 3. PRE-CALCULATE DATA --- # BLOCCO INSERITO ALL'INTERNO DEL LOOP
-    #print("Step 3: Pre-calculating indices and positions...")
-    # Calculate grid of eye positions
-    #x_min, y_min = -larghezza / 2, -altezza / 2
-    #x_step = larghezza / (cols - 1) if cols > 1 else 0
-    #y_step = altezza / (rows - 1) if rows > 1 else 0
-    #positionsEye = [(moveRandom(x_min + col * x_step, maxGazeRand), moveRandom(y_min + row * y_step, maxGazeRand), 0) for row in range(rows) for col in range(cols)]
-    
-    # --- CALCOLO ROTAZIONI TESTA
-    # Calculate grid of head positions
-    #yaw_min, pitch_min = -yaw_range / 2, -pitch_range / 2
-    #yaw_step = yaw_range / (yaw_cols - 1) if yaw_cols > 1 else 0
-    #pitch_step = pitch_range / (pitch_cols - 1) if pitch_cols > 1 else 0
-    #positionsHead = [(moveRandom(yaw_min + yaw_col * yaw_step, maxHeadRand), moveRandom(pitch_min + pitch_col * pitch_step, maxHeadRand), 0) for yaw_col in range(yaw_cols) for pitch_col in range (pitch_cols)]
-    
-    # --- FINE ---
-    
+    # --- 3. PRE-CALCULATE DATA ---
     # Get camera positions from the sphere's vertex group
-    group_idx = sfera.vertex_groups[camera_positions_group].index
+    camera_group = sfera.vertex_groups.get(camera_positions_group)
+    if camera_group is None:
+        raise NameError(
+            f"Vertex group '{camera_positions_group}' not found on '{camera_positions_object}'. Did you run Setup Sphere?")
+    group_idx = camera_group.index
     vertici_gruppo = [(v.index, sfera.matrix_world @ v.co) for v in sfera.data.vertices if
                       any(g.group == group_idx for g in v.groups)]
     if not vertici_gruppo:
         raise ValueError(
             f"No vertices found in group '{camera_positions_group}' on sphere '{camera_positions_object}'.")
-    
-    landmark_indices_base = get_vertex_group_indexes(character_name, landmark_group_name)
+
+    landmark_indices_base = get_vertex_group_indexes(config.character_name, landmark_group_name)
 
     # Pupil landmark indices from eye meshes (empty for MB Lab)
     if obj_eye_right and obj_eye_left:
-        pupil_right_indices_base = get_vertex_group_indexes(eye_right_object, "PupillaDestra")
-        pupil_left_indices_base  = get_vertex_group_indexes(eye_left_object,  "PupillaSinistra")
+        pupil_right_indices_base = get_vertex_group_indexes(config.eye_right_object, "PupillaDestra")
+        pupil_left_indices_base  = get_vertex_group_indexes(config.eye_left_object,  "PupillaSinistra")
     else:
         pupil_right_indices_base = []
         pupil_left_indices_base  = []
 
     # Split mediapipe indices: face first, then right pupil, then left pupil
+    mediapipe_indices_list = config.mediapipe_indices
     n_face  = len(landmark_indices_base)
     n_right = len(pupil_right_indices_base)
     landmark_map    = dict(zip(landmark_indices_base,    mediapipe_indices_list[:n_face]))
@@ -337,240 +520,345 @@ def generate_dataset(character_name, mediapipe_indices_list, eye_left_idx, eye_r
     eye_center_obj_left  = obj_eye_left  if obj_eye_left  else obj
     right_eye_center_indices_base = collect_group_indices(eye_center_obj_right, group_right)
     left_eye_center_indices_base  = collect_group_indices(eye_center_obj_left,  group_left)
-    print("...pre-calculation complete.")
-
-    # --- 4. GENERATE DATA AND WRITE TO CSV ---
-    # Fetch the depsgraph once: bpy.context.evaluated_depsgraph_get() is expensive
-    # (~3ms/call, measured) and re-fetching it for every one of the 1M+ gaze samples
-    # was pure overhead. The handle stays valid and reflects the latest state as long
-    # as view_layer.update() runs before each read (which the loop below already does).
-    depsgraph = bpy.context.evaluated_depsgraph_get()
 
     # Camera intrinsics only depend on lens/sensor/resolution, never on camera
-    # position, head pose, or gaze — constant for the whole run, so compute once
-    # instead of on every one of the 1M+ gaze samples.
+    # position, head pose, or gaze — constant for the whole run.
     render = scene.render
     width = render.resolution_x * render.resolution_percentage / 100
     height = render.resolution_y * render.resolution_percentage / 100
     fx, fy, cx, cy, skew = get_calibration_matrix_K(camera)
+    print("...pre-calculation complete.")
 
-    # Calculate total poses based on gaze samples * head poses
-    total_gaze_samples = cols * rows
-    total_head_positions = yaw_cols*pitch_cols
-    total_poses = total_head_positions * total_gaze_samples * len(vertici_gruppo)
-    processed_poses = 0
-    print(f"\nStep 4: Starting dataset generation... Total poses to process: {total_poses}")
+    return GenerationContext(
+        config=config,
+        scene=scene,
+        camera=camera,
+        obj=obj,
+        obj_eye_right=obj_eye_right,
+        obj_eye_left=obj_eye_left,
+        head_armature=head_armature,
+        pose_controller=poseController,
+        head_controller=headController,
+        rig_inst=rig_inst,
+        dna_wm_props=_dna_wm_props,
+        camera_positions=vertici_gruppo,
+        landmark_indices=landmark_indices_base,
+        pupil_right_indices=pupil_right_indices_base,
+        pupil_left_indices=pupil_left_indices_base,
+        landmark_map=landmark_map,
+        pupil_right_map=pupil_right_map,
+        pupil_left_map=pupil_left_map,
+        right_eye_center_indices=right_eye_center_indices_base,
+        left_eye_center_indices=left_eye_center_indices_base,
+        width=width,
+        height=height,
+        fx=fx,
+        fy=fy,
+        cx=cx,
+        cy=cy,
+        head_positions=compute_head_positions(config),
+        original_camera_location=camera.location.copy(),
+    )
 
-    # Use 'with' statement for safe file handling. It ensures the file is
-    # always closed properly, even if an error occurs.
-    file_needs_header = not os.path.exists(output_csv_path) or os.path.getsize(output_csv_path) == 0
-    with open(output_csv_path, mode='a', newline='') as file:
-        writer = csv.writer(file, delimiter=';')
-        header_written = not file_needs_header
-        
 
-        for cam_idx, (v_idx, cam_position) in enumerate(vertici_gruppo):
-            camera.location = cam_position
-        
-            # --- AGGIUNTO CICLO FOR TESTA ---
-            # Calculate grid of head positions for this camera position
-            yaw_min, pitch_min = -yaw_range / 2, -pitch_range / 2
-            yaw_step = yaw_range / (yaw_cols - 1) if yaw_cols > 1 else 0
-            pitch_step = pitch_range / (pitch_cols - 1) if pitch_cols > 1 else 0
-            positionsHead = [(moveRandom(yaw_min + yaw_col * yaw_step, maxHeadRand),
-                              moveRandom(pitch_min + pitch_col * pitch_step, maxHeadRand), 0) for yaw_col in range(yaw_cols)
-                             for pitch_col in range(pitch_cols)]
-            for head_idx, (yaw, pitch, roll) in enumerate(positionsHead):
-                headController.rotation_mode = 'XYZ'
-                headController.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
-                # No update here: let the single update inside the eye loop cover both
+def _move_camera(ctx, cam_idx):
+    ctx.camera.location = ctx.camera_positions[cam_idx][1]
+    bpy.context.view_layer.update()
+    ctx.current_camera_idx = cam_idx
 
-                x_min, y_min = -larghezza / 2, -altezza / 2
-                if gaze_uniform_sampling:
-                    # NEW LOGIC: Uniform random sampling
-                    # We use cols * rows as the total number of random samples to generate.
-                    positionsEye = []
 
-                    for _ in range(total_gaze_samples):
-                        random_x = random.uniform(x_min, x_min + larghezza)  # Range is [-larghezza/2, larghezza/2]
-                        random_y = random.uniform(y_min, y_min + altezza)  # Range is [-altezza/2, altezza/2]
-                        positionsEye.append((random_x, random_y, 0))
-                else:
-                    # DEFAULT LOGIC: Grid-based sampling with randomness
-                    x_step = larghezza / (cols - 1) if cols > 1 else 0
-                    y_step = altezza / (rows - 1) if rows > 1 else 0
-                    positionsEye = [(moveRandom(x_min + col * x_step, maxGazeRand), moveRandom(y_min + row * y_step, maxGazeRand), 0) for row in range(rows) for col in range(cols)]
+def precompute_cameras(ctx):
+    """
+    Visits every camera position once and stores the matrices needed to project onto it.
 
-            # --- FINE ---
+    The camera's world matrix depends only on its location and on its Track-To target
+    (the character mesh's object origin), neither of which changes with head or gaze pose
+    (bone rotations deform the mesh but do not move its origin). So each position's matrix
+    is computed once here instead of moving the camera for every sample, and every pose is
+    evaluated once and projected onto all cameras (multi-view). This assumption is checked
+    during generation by _check_camera_matrices_unchanged.
+    """
+    frame = list(ctx.camera.data.view_frame(scene=ctx.scene)[:3])
+    is_ortho = ctx.camera.data.type == 'ORTHO'
+    ctx.cameras = []
+    for cam_idx, (_v_idx, position) in enumerate(ctx.camera_positions):
+        _move_camera(ctx, cam_idx)
+        mw = ctx.camera.matrix_world.copy()
+        ctx.cameras.append(CameraView(
+            position=position,
+            matrix_world=mw,
+            matrix_world_inv=mw.inverted(),
+            matrix_world_normalized_inv=mw.normalized().inverted(),
+            rotation_inv=mw.inverted().to_3x3(),
+            frame=frame,
+            is_ortho=is_ortho,
+        ))
 
-            # SE SI TOGLIE IL CICLO FOR DELLA TESTA, DA QUI...
 
-                if RENDER and PRE_POSE:
-                    bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}.png")
-                    bpy.ops.render.render(write_still=True)
+def _check_camera_matrices_unchanged(ctx):
+    """Fails loudly if posing the character moved the camera (see precompute_cameras)."""
+    expected = ctx.cameras[ctx.current_camera_idx].matrix_world
+    actual = ctx.camera.matrix_world
+    diff = max(abs(actual[r][c] - expected[r][c]) for r in range(4) for c in range(4))
+    if diff > CAMERA_MATRIX_TOLERANCE:
+        raise RuntimeError(
+            f"Camera world matrix changed while posing the character (max difference {diff:.2e}).\n"
+            f"  Generation evaluates each pose once and projects it onto precomputed camera matrices,\n"
+            f"  which requires the camera's Track-To target ('{ctx.config.character_name}' object origin)\n"
+            f"  not to move with head/eye poses. Check the camera constraints and the mesh parenting.")
 
-                t0 = time.perf_counter()
-                buffer = []
-                # Head pose relative to the camera only depends on head_idx/cam_idx,
-                # not on gaze — computed once per head pose instead of once per gaze
-                # sample (previously recomputed 24x18=432 times with the identical result).
-                head_quat = head_mat = head_tvec = None
 
-                for i, (x, y, z) in enumerate(positionsEye):
-                    poseController.location = (x, y, z)
-                    bpy.context.view_layer.update()
-                    if rig_inst is not None:
-                        # MetaHuman: trigger character_dna evaluation so the mesh
-                        # (eyeballs, eyelids, expressions) actually follows CTRL_C_eye.
-                        # Without this call the depsgraph_update_post handler is bypassed.
-                        #
-                        # character_dna's post_render handler sets evaluate_dependency_graph=False
-                        # and schedules a timer to restore it.  That timer never fires during
-                        # our loop, so every evaluate() after the first render would be a no-op.
-                        # Force the flag back to True so our call is never silently skipped.
-                        if _dna_wm_props is not None and not _dna_wm_props.evaluate_dependency_graph:
-                            _dna_wm_props.evaluate_dependency_graph = True
-                        rig_inst.evaluate(component="head")
-                        # evaluate() writes new bone/shape-key values but does not itself
-                        # propagate them into the evaluated mesh: reading obj_eval.data right
-                        # after would still return the PREVIOUS sample's mesh (verified: a
-                        # one-sample lag). A second, cheap view_layer.update() — not another
-                        # full evaluate() — is enough to make the read below reflect this sample.
-                        bpy.context.view_layer.update()
+def _evaluate_pose(ctx, gaze_position):
+    """Applies the eye controller location and makes the evaluated meshes reflect the current pose."""
+    ctx.pose_controller.location = gaze_position
+    bpy.context.view_layer.update()
+    if ctx.rig_inst is not None:
+        # MetaHuman: trigger character_dna evaluation so the mesh
+        # (eyeballs, eyelids, expressions) actually follows CTRL_C_eye.
+        # Without this call the depsgraph_update_post handler is bypassed.
+        #
+        # character_dna's post_render handler sets evaluate_dependency_graph=False
+        # and schedules a timer to restore it.  That timer never fires during
+        # our loop, so every evaluate() after the first render would be a no-op.
+        # Force the flag back to True so our call is never silently skipped.
+        if ctx.dna_wm_props is not None and not ctx.dna_wm_props.evaluate_dependency_graph:
+            ctx.dna_wm_props.evaluate_dependency_graph = True
+        ctx.rig_inst.evaluate(component="head")
+        # evaluate() writes new bone/shape-key values but does not itself
+        # propagate them into the evaluated mesh: reading obj_eval.data right
+        # after would still return the PREVIOUS sample's mesh (verified: a
+        # one-sample lag). A second, cheap view_layer.update() — not another
+        # full evaluate() — is enough to make the read below reflect this sample.
+        bpy.context.view_layer.update()
 
-                    if RENDER and not PRE_POSE:
-                        bpy.context.scene.render.filepath = bpy.path.abspath(blend_path + f"/PNG/cam{cam_idx}_head{head_idx}_pose{i}.png")
-                        bpy.ops.render.render(write_still=True)
 
-                    obj_eval = obj.evaluated_get(depsgraph)
-                    mesh_eval = obj_eval.data
+def _read_pose_world(ctx):
+    """Reads the current pose in world space: average gaze direction and landmark coordinates."""
+    obj_eval = ctx.obj.evaluated_get(ctx.depsgraph)
+    mesh_eval = obj_eval.data
 
-                    if obj_eye_right and obj_eye_left:
-                        obj_eye_right_eval = obj_eye_right.evaluated_get(depsgraph)
-                        mesh_eye_right_eval = obj_eye_right_eval.data
-                        obj_eye_left_eval = obj_eye_left.evaluated_get(depsgraph)
-                        mesh_eye_left_eval = obj_eye_left_eval.data
-                    else:
-                        obj_eye_right_eval = obj_eval
-                        mesh_eye_right_eval = mesh_eval
-                        obj_eye_left_eval = obj_eval
-                        mesh_eye_left_eval = mesh_eval
+    if ctx.obj_eye_right and ctx.obj_eye_left:
+        obj_eye_right_eval = ctx.obj_eye_right.evaluated_get(ctx.depsgraph)
+        mesh_eye_right_eval = obj_eye_right_eval.data
+        obj_eye_left_eval = ctx.obj_eye_left.evaluated_get(ctx.depsgraph)
+        mesh_eye_left_eval = obj_eye_left_eval.data
+    else:
+        obj_eye_right_eval = obj_eval
+        mesh_eye_right_eval = mesh_eval
+        obj_eye_left_eval = obj_eval
+        mesh_eye_left_eval = mesh_eval
 
-                    # Calculate gaze vector in camera space
-                    right_eye_pupil = obj_eye_right_eval.matrix_world @ mesh_eye_right_eval.vertices[eye_right_idx].co
-                    left_eye_pupil = obj_eye_left_eval.matrix_world @ mesh_eye_left_eval.vertices[eye_left_idx].co
-                    right_eye_center = compute_group_center_world(obj_eye_right_eval, mesh_eye_right_eval, right_eye_center_indices_base)
-                    left_eye_center = compute_group_center_world(obj_eye_left_eval, mesh_eye_left_eval, left_eye_center_indices_base)
+    # Gaze vector in world space
+    right_eye_pupil = obj_eye_right_eval.matrix_world @ mesh_eye_right_eval.vertices[ctx.config.eye_right_idx].co
+    left_eye_pupil = obj_eye_left_eval.matrix_world @ mesh_eye_left_eval.vertices[ctx.config.eye_left_idx].co
+    right_eye_center = compute_group_center_world(obj_eye_right_eval, mesh_eye_right_eval, ctx.right_eye_center_indices)
+    left_eye_center = compute_group_center_world(obj_eye_left_eval, mesh_eye_left_eval, ctx.left_eye_center_indices)
 
-                    right_gaze_vector = (right_eye_pupil - right_eye_center).normalized() if right_eye_center else Vector(
-                        (0, 0, 1))
-                    left_gaze_vector = (left_eye_pupil - left_eye_center).normalized() if left_eye_center else Vector(
-                        (0, 0, 1))
-                    average_gaze_vector = ((right_gaze_vector + left_gaze_vector) * 0.5).normalized()
-                    gaze_cam_space = (camera.matrix_world.inverted().to_3x3() @ average_gaze_vector).normalized()
+    right_gaze_vector = (right_eye_pupil - right_eye_center).normalized() if right_eye_center else Vector(
+        (0, 0, 1))
+    left_gaze_vector = (left_eye_pupil - left_eye_center).normalized() if left_eye_center else Vector(
+        (0, 0, 1))
+    average_gaze_vector = ((right_gaze_vector + left_gaze_vector) * 0.5).normalized()
 
-                    # Get head pose (once per head pose, see head_quat init above)
-                    if head_quat is None:
-                        head_quat, head_mat, head_tvec = get_head_pose_relative_to_camera(camera, head_armature, head_bone_name)
+    # Landmarks in world space: face, then right pupil, then left pupil (same order as the header)
+    landmarks_world = [obj_eval.matrix_world @ mesh_eval.vertices[vi].co for vi in ctx.landmark_indices]
+    landmarks_world += [obj_eye_right_eval.matrix_world @ mesh_eye_right_eval.vertices[vi].co for vi in ctx.pupil_right_indices]
+    landmarks_world += [obj_eye_left_eval.matrix_world @ mesh_eye_left_eval.vertices[vi].co for vi in ctx.pupil_left_indices]
 
-                    # Project landmarks to 2D
-                    landmark_data = []
-                    for vi in landmark_indices_base:
-                        world_coord = obj_eval.matrix_world @ mesh_eval.vertices[vi].co
-                        projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
-                        pixel_x = projected.x * width
-                        pixel_y = (1 - projected.y) * height
-                        landmark_data.append([vi, pixel_x, pixel_y])
-                    for vi in pupil_right_indices_base:
-                        world_coord = obj_eye_right_eval.matrix_world @ mesh_eye_right_eval.vertices[vi].co
-                        projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
-                        pixel_x = projected.x * width
-                        pixel_y = (1 - projected.y) * height
-                        landmark_data.append([vi, pixel_x, pixel_y])
-                    for vi in pupil_left_indices_base:
-                        world_coord = obj_eye_left_eval.matrix_world @ mesh_eye_left_eval.vertices[vi].co
-                        projected = bpy_extras.object_utils.world_to_camera_view(scene, camera, world_coord)
-                        pixel_x = projected.x * width
-                        pixel_y = (1 - projected.y) * height
-                        landmark_data.append([vi, pixel_x, pixel_y])
+    return average_gaze_vector, landmarks_world
 
-                    # Build the data row for the CSV
-                    data_row = [f"{gaze_cam_space.x:.6f}", f"{gaze_cam_space.y:.6f}", f"{gaze_cam_space.z:.6f}"]
 
-                    if head_tvec:  # Add translation vector to data row
-                        data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
-                    else:
-                        data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
+def _build_row(ctx, view, head_pose, average_gaze_vector, landmarks_world):
+    """One CSV row: the current pose seen from one camera."""
+    head_quat, head_mat, head_tvec = head_pose
+    gaze_cam_space = (view.rotation_inv @ average_gaze_vector).normalized()
 
-                    # Add camera intrinsics to data row
-                    data_row.extend([f"{width}", f"{height}", f"{fx:.6f}", f"{fy:.6f}", f"{cx:.6f}", f"{cy:.6f}"])
+    data_row = [f"{gaze_cam_space.x:.6f}", f"{gaze_cam_space.y:.6f}", f"{gaze_cam_space.z:.6f}"]
 
-                    if USE_MAT_REPRESENTATION:
-                        data_row.extend([f"{val:.6f}" for val in head_mat])
-                    else:
-                        data_row.extend(
-                            [f"{head_quat.w:.6f}", f"{head_quat.x:.6f}", f"{head_quat.y:.6f}", f"{head_quat.z:.6f}"])
+    if head_tvec is not None:  # Add translation vector to data row
+        data_row.extend([f"{head_tvec.x:.6f}", f"{head_tvec.y:.6f}", f"{head_tvec.z:.6f}"])
+    else:
+        data_row.extend(["0.0", "0.0", "0.0"])  # We add placeholders if tvec is None
 
-                    for lm_row in landmark_data:
-                        data_row.extend([f"{lm_row[1]:.3f}", f"{lm_row[2]:.3f}"])
+    # Add camera intrinsics to data row
+    data_row.extend([f"{ctx.width}", f"{ctx.height}", f"{ctx.fx:.6f}", f"{ctx.fy:.6f}", f"{ctx.cx:.6f}", f"{ctx.cy:.6f}"])
 
-                    if not header_written:
-                        headers = ['gaze_x', 'gaze_y', 'gaze_z','head_tvec_x', 'head_tvec_y', 'head_tvec_z', 'width', 'height', 'fx', 'fy', 'cx', 'cy']
-                        if USE_MAT_REPRESENTATION:
-                            headers.extend([f'head_mat_{i}' for i in range(1, 10)])
-                        else:
-                            headers.extend(['head_qw', 'head_qx', 'head_qy', 'head_qz'])
-                        for blender_idx in landmark_indices_base:
-                            mediapipe_idx = landmark_map[blender_idx]
-                            headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
-                        for blender_idx in pupil_right_indices_base:
-                            mediapipe_idx = pupil_right_map[blender_idx]
-                            headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
-                        for blender_idx in pupil_left_indices_base:
-                            mediapipe_idx = pupil_left_map[blender_idx]
-                            headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
-                        writer.writerow(headers)
-                        header_written = True
+    if ctx.config.use_mat_representation:
+        data_row.extend([f"{val:.6f}" for val in head_mat])
+    else:
+        data_row.extend(
+            [f"{head_quat.w:.6f}", f"{head_quat.x:.6f}", f"{head_quat.y:.6f}", f"{head_quat.z:.6f}"])
 
-                    buffer.append(data_row)
-                    processed_poses += 1
+    # Project landmarks to 2D
+    for world_coord in landmarks_world:
+        projected = project_to_camera_view(view, world_coord)
+        pixel_x = projected.x * ctx.width
+        pixel_y = (1 - projected.y) * ctx.height
+        data_row.extend([f"{pixel_x:.3f}", f"{pixel_y:.3f}"])
 
-                writer.writerows(buffer)
-                t1 = time.perf_counter()
-                progress = (processed_poses / total_poses) * 100
-                print(f"  Camera: {cam_idx + 1}/{len(vertici_gruppo)}: head pose {head_idx + 1}/{total_head_positions} processed in {t1 - t0:.2f}s. Camera {cam_idx} progress: {progress:.1f}%")
-                # ...FINO A QUI VA TUTTO INDENTATO INDIETRO
+    return data_row
 
-    print(f"\n Dataset generation complete! Data saved to: {output_csv_path}")
 
+def build_header(ctx):
+    headers = ['gaze_x', 'gaze_y', 'gaze_z', 'head_tvec_x', 'head_tvec_y', 'head_tvec_z', 'width', 'height', 'fx', 'fy', 'cx', 'cy']
+    if ctx.config.use_mat_representation:
+        headers.extend([f'head_mat_{i}' for i in range(1, 10)])
+    else:
+        headers.extend(['head_qw', 'head_qx', 'head_qy', 'head_qz'])
+    for blender_idx in ctx.landmark_indices:
+        mediapipe_idx = ctx.landmark_map[blender_idx]
+        headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
+    for blender_idx in ctx.pupil_right_indices:
+        mediapipe_idx = ctx.pupil_right_map[blender_idx]
+        headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
+    for blender_idx in ctx.pupil_left_indices:
+        mediapipe_idx = ctx.pupil_left_map[blender_idx]
+        headers.extend([f"{mediapipe_idx}_x", f"{mediapipe_idx}_y"])
+    return headers
+
+
+def _render(ctx, cam_idx, filename):
+    _move_camera(ctx, cam_idx)
+    ctx.scene.render.filepath = bpy.path.abspath(RESULTS_DIR + "/PNG/" + filename)
+    bpy.ops.render.render(write_still=True)
+
+
+def process_unit(ctx, head_idx, gaze_row):
+    """
+    Work unit: one head pose x one row of the gaze grid (config.cols samples), seen from
+    every camera. Each pose is evaluated once and projected onto all cameras.
+    Returns one list of CSV rows per camera, in camera order.
+    """
+    config = ctx.config
+    yaw, pitch, roll = ctx.head_positions[head_idx]
+    ctx.head_controller.rotation_mode = 'XYZ'
+    ctx.head_controller.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
+    # No update here: let the update in _evaluate_pose cover both head and eyes
+
+    # One render per camera per head pose, before posing the eyes
+    if config.render and config.pre_pose and gaze_row == 0:
+        for cam_idx in range(len(ctx.cameras)):
+            _render(ctx, cam_idx, f"cam{cam_idx}_head{head_idx}.png")
+
+    first_sample = gaze_row * config.cols
+    gaze_positions = compute_gaze_positions(config, head_idx)[first_sample:first_sample + config.cols]
+
+    rows_by_camera = [[] for _ in ctx.cameras]
+    # Head pose relative to each camera does not depend on gaze: computed once per unit
+    head_poses = None
+
+    for offset, gaze_position in enumerate(gaze_positions):
+        sample_idx = first_sample + offset
+        _evaluate_pose(ctx, gaze_position)
+
+        if head_poses is None:
+            _check_camera_matrices_unchanged(ctx)
+            head_poses = [get_head_pose_relative_to_camera(view.matrix_world, ctx.head_armature, config.head_bone_name)
+                          for view in ctx.cameras]
+
+        average_gaze_vector, landmarks_world = _read_pose_world(ctx)
+
+        for cam_idx, view in enumerate(ctx.cameras):
+            if config.render and not config.pre_pose:
+                _render(ctx, cam_idx, f"cam{cam_idx}_head{head_idx}_pose{sample_idx}.png")
+            rows_by_camera[cam_idx].append(
+                _build_row(ctx, view, head_poses[cam_idx], average_gaze_vector, landmarks_world))
+
+    return rows_by_camera
+
+
+def _restore_scene(ctx):
+    """Restores character_dna auto-evaluation, the neutral pose and the camera location.
+    Runs after success and after errors alike."""
     # Restore character_dna's automatic evaluation so the rig responds normally to
     # interactive posing in the viewport again.
-    if rig_inst is not None:
-        rig_inst.auto_evaluate = True
+    if ctx.rig_inst is not None:
+        ctx.rig_inst.auto_evaluate = True
 
     # --- CLEANUP: reset rig to neutral pose ---
     # After generation the CTRL_C_eye and head bone are left at the last sampled position
     # (typically an extreme corner / rotation). This causes the character to look wrong in
     # the viewport after the run. Reset everything and re-evaluate so the scene is tidy.
     try:
-        poseController.location = (0.0, 0.0, 0.0)
-        headController.rotation_mode = 'XYZ'
-        headController.rotation_euler = (0.0, 0.0, 0.0)
+        ctx.camera.location = ctx.original_camera_location
+        ctx.pose_controller.location = (0.0, 0.0, 0.0)
+        ctx.head_controller.rotation_mode = 'XYZ'
+        ctx.head_controller.rotation_euler = (0.0, 0.0, 0.0)
         bpy.context.view_layer.update()
-        if rig_inst is not None:
-            if _dna_wm_props is not None:
-                _dna_wm_props.evaluate_dependency_graph = True
-                _dna_wm_props.is_rendering = False
-            rig_inst.evaluate(component="head")
+        if ctx.rig_inst is not None:
+            if ctx.dna_wm_props is not None:
+                ctx.dna_wm_props.evaluate_dependency_graph = True
+                ctx.dna_wm_props.is_rendering = False
+            ctx.rig_inst.evaluate(component="head")
         print("[Gaze Dataset Creator] Rig reset to neutral pose.")
     except Exception as _cleanup_err:
         print(f"[Gaze Dataset Creator] Cleanup warning: {_cleanup_err}")
 
 
-# --- RUN SCRIPT ---
-if __name__ == "__main__":
+def generate_dataset(config, output_csv_path=None):
+    """Main function to generate the entire dataset."""
+    if output_csv_path is None:
+        output_csv_path = default_output_csv_path()
+    print(f"[Gaze Dataset Creator] Seed: {config.seed}")
+
+    ctx = prepare(config)
     try:
-        generate_dataset()
-    except (NameError, ValueError, Exception) as e:
-        print(f"\n SCRIPT FAILED: {e}")
-        # We might re-raise the error here
+        # Disable character_dna's automatic depsgraph-listener evaluation for the
+        # duration of generation. With the armature in Pose Mode, that listener would
+        # otherwise re-run a full RigLogic solve on every view_layer.update() in addition
+        # to our own explicit evaluate() call — doubling DNA evaluation cost for
+        # work we already trigger ourselves. Restored in _restore_scene.
+        if ctx.rig_inst is not None:
+            ctx.rig_inst.auto_evaluate = False
+
+        precompute_cameras(ctx)
+        # Fetch the depsgraph once: bpy.context.evaluated_depsgraph_get() is expensive
+        # (~3ms/call, measured). The handle stays valid and reflects the latest state as
+        # long as view_layer.update() runs before each read (which _evaluate_pose does).
+        ctx.depsgraph = bpy.context.evaluated_depsgraph_get()
+        _write_dataset(ctx, output_csv_path)
+    finally:
+        _restore_scene(ctx)
+
+
+def _write_dataset(ctx, output_csv_path):
+    config = ctx.config
+    n_cameras = len(ctx.cameras)
+    n_heads = len(ctx.head_positions)
+    total_poses = n_heads * config.cols * config.rows * n_cameras
+    processed_poses = 0
+    print(f"\nStep 4: Starting dataset generation... {n_heads} head poses x {config.cols * config.rows} gaze samples "
+          f"x {n_cameras} cameras. Total poses to process: {total_poses}")
+
+    # Rows are produced pose by pose (all cameras at once) but the CSV is ordered camera by
+    # camera, as before: each camera's rows go to its own part file, concatenated at the end.
+    file_needs_header = not os.path.exists(output_csv_path) or os.path.getsize(output_csv_path) == 0
+    part_paths = [f"{output_csv_path}.cam{cam_idx}.part" for cam_idx in range(n_cameras)]
+    part_files = [open(path, mode='w', newline='') for path in part_paths]
+    t_start = time.perf_counter()
+    try:
+        writers = [csv.writer(f, delimiter=';') for f in part_files]
+        for head_idx in range(n_heads):
+            t0 = time.perf_counter()
+            for gaze_row in range(config.rows):
+                rows_by_camera = process_unit(ctx, head_idx, gaze_row)
+                for writer, rows in zip(writers, rows_by_camera):
+                    writer.writerows(rows)
+                    processed_poses += len(rows)
+            t1 = time.perf_counter()
+            progress = (processed_poses / total_poses) * 100 if total_poses else 100.0
+            print(f"  Head pose {head_idx + 1}/{n_heads} ({n_cameras} cameras) processed in {t1 - t0:.2f}s. Progress: {progress:.1f}%")
+    finally:
+        for f in part_files:
+            f.close()
+
+    with open(output_csv_path, mode='a', newline='') as file:
+        if file_needs_header:
+            csv.writer(file, delimiter=';').writerow(build_header(ctx))
+    with open(output_csv_path, mode='ab') as out:
+        for path in part_paths:
+            with open(path, mode='rb') as part:
+                shutil.copyfileobj(part, out)
+            os.remove(path)
+
+    print(f"\n Dataset generation complete in {time.perf_counter() - t_start:.1f}s! Data saved to: {output_csv_path}")
