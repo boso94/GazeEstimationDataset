@@ -2,8 +2,9 @@
 On-disk layout of a generation run. Pure Python (no bpy), shared by the addon, the
 headless orchestrator and the worker processes.
 
-    <results_dir>/<YYYYmmdd-HHMMSS>_<config_hash[:8]>/
-        manifest.json        config (incl. seed), header, unit counts, status
+    <results_dir>/<YYYYmmdd-HHMMSS>_<fingerprint[:8]>/
+        manifest.json        config (incl. seed), scene description, header, unit counts,
+                             status, sessions
         units/<unit>/        one folder per completed work unit, one CSV per camera
         units/.tmp-*         unit being written (renamed to <unit> when complete)
         assignments/         units assigned to each worker process
@@ -21,11 +22,12 @@ import csv
 import hashlib
 import json
 import os
+import platform
 import shutil
 import time
 from datetime import datetime
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MANIFEST_NAME = "manifest.json"
 UNITS_DIR = "units"
 ASSIGNMENTS_DIR = "assignments"
@@ -90,16 +92,70 @@ def _write_json_atomic(path, data):
 
 # --- Manifest ---
 
-def config_hash(config_dict):
-    """Identifies the settings of a run. The seed is excluded: it is drawn at random for
-    every new run, and resuming a run reuses the seed stored in its manifest."""
-    relevant = {k: v for k, v in config_dict.items() if k != "seed"}
-    return hashlib.sha1(json.dumps(relevant, sort_keys=True).encode("utf-8")).hexdigest()
+class CorruptedUnitsError(RuntimeError):
+    """Raised by merge() after deleting units whose files are incomplete or malformed."""
+    def __init__(self, units, details):
+        super().__init__(f"{len(units)} corrupted unit(s) deleted, they must be computed again. "
+                         f"First problem: {details}")
+        self.units = units
 
 
-def create_run(results_dir, config_dict, header, n_cameras, n_heads, blend_file):
+def _without_seed(config_dict):
+    return {k: v for k, v in config_dict.items() if k != "seed"}
+
+
+def fingerprint(config_dict, scene):
+    """
+    Identifies what a run generates: every setting (GenerationConfig, seed excluded) plus the
+    scene description (runAnalysis.scene_info). Two runs with the same fingerprint produce the
+    same data for the same seed, so an interrupted run can be resumed when the fingerprint of
+    the current settings and scene matches. The seed is excluded because it is drawn at random
+    for every new run, and resuming reuses the seed stored in the manifest.
+    """
+    data = {"config": _without_seed(config_dict), "scene": scene}
+    return hashlib.sha1(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _short(value, limit=60):
+    text = json.dumps(value) if not isinstance(value, str) else value
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def describe_config_differences(old_config, new_config):
+    """Human-readable list of the settings that differ (seed excluded)."""
+    old, new = _without_seed(old_config), _without_seed(new_config)
+    return [f"setting '{key}': {_short(old.get(key))} -> {_short(new.get(key))}"
+            for key in sorted(set(old) | set(new)) if old.get(key) != new.get(key)]
+
+
+def describe_scene_differences(old_scene, new_scene):
+    """Human-readable list of what differs between two scene_info() descriptions."""
+    diffs = []
+    for section in ("camera", "render"):
+        old, new = old_scene.get(section, {}), new_scene.get(section, {})
+        diffs += [f"{section}.{key}: {old.get(key)} -> {new.get(key)}"
+                  for key in sorted(set(old) | set(new)) if old.get(key) != new.get(key)]
+    old_cams, new_cams = old_scene.get("camera_matrices", []), new_scene.get("camera_matrices", [])
+    if len(old_cams) != len(new_cams):
+        diffs.append(f"number of camera positions: {len(old_cams)} -> {len(new_cams)}")
+    elif old_cams != new_cams:
+        changed = [i for i, (a, b) in enumerate(zip(old_cams, new_cams)) if a != b]
+        diffs.append(f"camera position/orientation changed for {len(changed)} camera(s) (first: camera {changed[0]}): "
+                     f"sphere, camera constraint or character position")
+    old_meshes, new_meshes = old_scene.get("meshes", {}), new_scene.get("meshes", {})
+    for name in sorted(set(old_meshes) | set(new_meshes)):
+        old, new = old_meshes.get(name), new_meshes.get(name)
+        if old is None or new is None:
+            diffs.append(f"mesh '{name}': {'added' if old is None else 'missing'}")
+        elif old != new:
+            what = [k for k in ("geometry", "matrix_world") if old.get(k) != new.get(k)]
+            diffs.append(f"mesh '{name}': {' and '.join(what)} changed")
+    return diffs
+
+
+def create_run(results_dir, config_dict, scene, header, n_cameras, n_heads, blend_file):
     """Creates a new run folder with its manifest and returns its path."""
-    digest = config_hash(config_dict)
+    digest = fingerprint(config_dict, scene)
     run_dir = os.path.join(results_dir, f"{datetime.now():%Y%m%d-%H%M%S}_{digest[:8]}")
     for sub in (UNITS_DIR, ASSIGNMENTS_DIR, LOGS_DIR):
         os.makedirs(os.path.join(run_dir, sub))
@@ -111,15 +167,17 @@ def create_run(results_dir, config_dict, header, n_cameras, n_heads, blend_file)
         "created": datetime.now().isoformat(timespec="seconds"),
         "status": STATUS_RUNNING,
         "blend_file": blend_file,
-        "config_hash": digest,
+        "fingerprint": digest,
         "seed": config_dict["seed"],
         "config": config_dict,
+        "scene": scene,
         "n_cameras": n_cameras,
         "n_heads": n_heads,
         "gaze_rows": config_dict["rows"],
         "samples_per_unit": config_dict["cols"],
         "total_units": n_heads * config_dict["rows"],
         "header": header,
+        "sessions": [],
     }
     _write_json_atomic(os.path.join(run_dir, MANIFEST_NAME), manifest)
     return run_dir
@@ -142,22 +200,65 @@ def update_manifest(run_dir, **fields):
     return manifest
 
 
-def find_resumable_run(results_dir, config_dict):
-    """Most recent incomplete run in results_dir with the same settings (seed excluded), or None."""
+def incomplete_runs(results_dir):
+    """(run_dir, manifest) of every incomplete run in results_dir, most recent first."""
+    runs = []
     if not os.path.isdir(results_dir):
-        return None
-    digest = config_hash(config_dict)
+        return runs
     for name in sorted(os.listdir(results_dir), reverse=True):
         run_dir = os.path.join(results_dir, name)
         if not os.path.isfile(os.path.join(run_dir, MANIFEST_NAME)):
             continue
         try:
             manifest = load_manifest(run_dir)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, KeyError, RuntimeError):
             continue
-        if manifest["status"] != STATUS_COMPLETED and manifest["config_hash"] == digest:
-            return run_dir
-    return None
+        if manifest["status"] != STATUS_COMPLETED:
+            runs.append((run_dir, manifest))
+    return runs
+
+
+def find_resumable_run(results_dir, config_dict, scene):
+    """
+    Looks for the most recent incomplete run generated with the same settings on the same
+    scene. Returns (run_dir, None) if found, otherwise (None, explanation) where explanation
+    describes why the most recent incomplete run (if any) cannot be resumed.
+    """
+    runs = incomplete_runs(results_dir)
+    digest = fingerprint(config_dict, scene)
+    for run_dir, manifest in runs:
+        if manifest["fingerprint"] == digest:
+            return run_dir, None
+    if not runs:
+        return None, f"there are no incomplete runs in '{results_dir}'"
+    run_dir, manifest = runs[0]
+    diffs = (describe_config_differences(manifest["config"], config_dict)
+             + describe_scene_differences(manifest["scene"], scene))
+    return None, (f"the most recent incomplete run, '{os.path.basename(run_dir)}', was generated with different "
+                  f"settings or scene (run -> current):\n  " + "\n  ".join(diffs))
+
+
+def start_session(run_dir, n_workers):
+    """Records in the manifest that a generation session (start or resume) began."""
+    manifest = load_manifest(run_dir)
+    manifest["sessions"].append({
+        "started": datetime.now().isoformat(timespec="seconds"),
+        "host": platform.node(),
+        "platform": platform.platform(),
+        "workers": n_workers,
+        "units_done_at_start": count_done_units(run_dir),
+    })
+    _write_json_atomic(os.path.join(run_dir, MANIFEST_NAME), manifest)
+
+
+def end_session(run_dir):
+    manifest = load_manifest(run_dir)
+    if manifest["sessions"]:
+        manifest["sessions"][-1]["ended"] = datetime.now().isoformat(timespec="seconds")
+        # A completed run's unit folders are already deleted by merge()
+        manifest["sessions"][-1]["units_done_at_end"] = (
+            manifest["total_units"] if manifest["status"] == STATUS_COMPLETED else count_done_units(run_dir))
+        _write_json_atomic(os.path.join(run_dir, MANIFEST_NAME), manifest)
 
 
 # --- Units ---
@@ -198,12 +299,25 @@ def write_unit(run_dir, unit, rows_by_camera):
     _replace(tmp, final)
 
 
-def clean_temporaries(run_dir):
-    """Removes units left half-written by interrupted processes. Call only while no worker runs."""
+def clean_temporaries(run_dir, n_cameras):
+    """
+    Removes units left half-written by interrupted processes, and unit folders without one
+    file per camera (cannot happen with the atomic rename, but a manually edited or damaged
+    folder would otherwise only be detected at merge time). Call only while no worker runs.
+    Returns the number of removed folders.
+    """
     units_root = os.path.join(run_dir, UNITS_DIR)
+    expected = {camera_file_name(c) for c in range(n_cameras)}
+    removed = 0
     for name in os.listdir(units_root):
-        if name.startswith(TMP_PREFIX):
-            shutil.rmtree(os.path.join(units_root, name), ignore_errors=True)
+        path = os.path.join(units_root, name)
+        if name.startswith(TMP_PREFIX) or not os.path.isdir(path) or set(os.listdir(path)) != expected:
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
+            removed += 1
+    return removed
 
 
 # --- Stop request ---
@@ -228,9 +342,11 @@ def clear_stop(run_dir):
 
 def merge(run_dir, keep_units=False):
     """
-    Checks that every unit is complete and concatenates them into dataset_gaze.csv in
-    camera → head pose → gaze order. Marks the run as completed and, unless keep_units,
-    deletes the unit folders (they would double the disk space used by the run).
+    Concatenates the units into dataset_gaze.csv in camera → head pose → gaze order, checking
+    that every unit file has the expected number of rows and fields. Corrupted units are
+    deleted and CorruptedUnitsError is raised (resume the run to compute them again). On
+    success marks the run as completed and, unless keep_units, deletes the unit folders
+    (they would double the disk space used by the run).
     """
     manifest = load_manifest(run_dir)
     units = all_units(manifest)
@@ -240,25 +356,40 @@ def merge(run_dir, keep_units=False):
                            f"(first: {unit_name(missing[0])}).")
 
     expected_lines = manifest["samples_per_unit"]
+    expected_separators = expected_lines * (len(manifest["header"]) - 1)
     final = final_csv_path(run_dir)
     tmp = f"{final}.tmp-{os.getpid()}"
+    corrupted = {}
     with open(tmp, "w", newline="") as out:
         csv.writer(out, delimiter=";").writerow(manifest["header"])
     try:
         with open(tmp, "ab") as out:
             for cam_idx in range(manifest["n_cameras"]):
                 for unit in units:
+                    if unit in corrupted:
+                        continue
                     path = os.path.join(unit_dir(run_dir, unit), camera_file_name(cam_idx))
-                    with open(path, "rb") as f:
-                        data = f.read()
-                    n_lines = data.count(b"\n")
-                    if n_lines != expected_lines:
-                        raise RuntimeError(f"Corrupted unit file '{path}': {n_lines} rows, "
-                                           f"expected {expected_lines}. Delete its folder and resume the run.")
-                    out.write(data)
+                    try:
+                        with open(path, "rb") as f:
+                            data = f.read()
+                    except OSError as e:
+                        corrupted[unit] = f"{path}: {e}"
+                        continue
+                    n_lines, n_separators = data.count(b"\n"), data.count(b";")
+                    if n_lines != expected_lines or n_separators != expected_separators:
+                        corrupted[unit] = (f"{path}: {n_lines} rows / {n_separators} separators, "
+                                           f"expected {expected_lines} / {expected_separators}")
+                        continue
+                    if not corrupted:
+                        out.write(data)
     except Exception:
         os.remove(tmp)
         raise
+    if corrupted:
+        os.remove(tmp)
+        for unit in corrupted:
+            shutil.rmtree(unit_dir(run_dir, unit), ignore_errors=True)
+        raise CorruptedUnitsError(sorted(corrupted), next(iter(corrupted.values())))
     _replace(tmp, final)
     update_manifest(run_dir, status=STATUS_COMPLETED, completed=datetime.now().isoformat(timespec="seconds"))
     if not keep_units:

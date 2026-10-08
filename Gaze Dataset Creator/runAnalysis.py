@@ -1,6 +1,9 @@
 import bpy
+import hashlib
+import json
 import os
 import time
+from array import array
 import random
 from dataclasses import dataclass, field
 from math import radians
@@ -794,10 +797,63 @@ def _restore_scene(ctx):
         print(f"[Gaze Dataset Creator] Cleanup warning: {_cleanup_err}")
 
 
-def run_units(ctx, units, on_unit_done, should_stop=None):
+def _rounded(values, digits=6):
+    return [round(v, digits) for v in values]
+
+
+def _mesh_geometry_hash(obj):
+    """Hash of the mesh's rest-pose vertex coordinates (not affected by bone poses)."""
+    coords = array("f", [0.0]) * (len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", coords)
+    return hashlib.sha1(coords.tobytes()).hexdigest()[:16]
+
+
+def scene_info(ctx):
+    """
+    Everything in the scene, besides GenerationConfig, that determines the generated data.
+    Stored in the run manifest: a run can only be resumed on a scene that matches it.
+    Requires precompute_cameras(ctx). JSON-compatible (lists, rounded floats).
+    """
+    cam = ctx.camera.data
+    render = ctx.scene.render
+    meshes = [o for o in (ctx.obj, ctx.obj_eye_right, ctx.obj_eye_left) if o is not None]
+    return {
+        "camera": {
+            "type": cam.type, "lens": round(cam.lens, 6), "sensor_fit": cam.sensor_fit,
+            "sensor_width": round(cam.sensor_width, 6), "sensor_height": round(cam.sensor_height, 6),
+            "shift_x": round(cam.shift_x, 6), "shift_y": round(cam.shift_y, 6), "ortho_scale": round(cam.ortho_scale, 6),
+        },
+        "render": {
+            "resolution_x": render.resolution_x, "resolution_y": render.resolution_y,
+            "resolution_percentage": render.resolution_percentage,
+            "pixel_aspect_x": round(render.pixel_aspect_x, 6), "pixel_aspect_y": round(render.pixel_aspect_y, 6),
+        },
+        # World matrix of the camera at every position: covers the sphere's camera positions,
+        # the Track-To constraint and the position of the character it points at.
+        "camera_matrices": [_rounded(v for row in view.matrix_world for v in row) for view in ctx.cameras],
+        "meshes": {o.name: {"geometry": _mesh_geometry_hash(o),
+                            "matrix_world": _rounded(v for row in o.matrix_world for v in row)}
+                   for o in meshes},
+    }
+
+
+def inspect_scene(config):
+    """Validates the scene for config and describes it (scene_info). Returns (ctx, scene_info);
+    the scene is left as it was (camera location, neutral pose)."""
+    ctx = prepare(config)
+    try:
+        precompute_cameras(ctx)
+        return ctx, scene_info(ctx)
+    finally:
+        _restore_scene(ctx)
+
+
+def run_units(ctx, units, on_unit_done, should_stop=None, expected_scene=None):
     """
     Computes the given work units ((head_idx, gaze_row) pairs) and passes each result to
     on_unit_done(unit, rows_by_camera, seconds). Checks should_stop() before every unit.
+    If expected_scene (a scene_info() dict, e.g. from the run manifest) is given, fails
+    before computing anything when the current scene differs from it.
     Returns True if every unit was computed, False if stopped early. The scene is restored
     (neutral pose, camera location, character_dna auto-evaluation) also on errors.
     """
@@ -811,6 +867,14 @@ def run_units(ctx, units, on_unit_done, should_stop=None):
             ctx.rig_inst.auto_evaluate = False
 
         precompute_cameras(ctx)
+        if expected_scene is not None:
+            # JSON round trip: compare exactly what would be written to a manifest
+            current = json.loads(json.dumps(scene_info(ctx)))
+            if current != expected_scene:
+                import runstore
+                diffs = runstore.describe_scene_differences(expected_scene, current)
+                raise RuntimeError("The scene does not match the run (was the .blend file modified after the "
+                                   "run was created?). Differences (run -> current scene):\n  " + "\n  ".join(diffs))
         # Fetch the depsgraph once: bpy.context.evaluated_depsgraph_get() is expensive
         # (~3ms/call, measured). The handle stays valid and reflects the latest state as
         # long as view_layer.update() runs before each read (which _evaluate_pose does).
@@ -827,13 +891,14 @@ def run_units(ctx, units, on_unit_done, should_stop=None):
         _restore_scene(ctx)
 
 
-def create_run(ctx, results_dir):
-    """Creates the run folder (see runstore.py) for a prepared context and returns its path."""
+def create_run(ctx, scene, results_dir):
+    """Creates the run folder (see runstore.py) for an inspected scene (inspect_scene) and returns its path."""
     import runstore
     from dataclasses import asdict
     run_dir = runstore.create_run(
         results_dir,
         asdict(ctx.config),
+        scene,
         build_header(ctx),
         n_cameras=len(ctx.camera_positions),
         n_heads=len(ctx.head_positions),
@@ -851,8 +916,8 @@ def generate_dataset(config, results_dir=None):
         results_dir = default_results_dir()
     print(f"[Gaze Dataset Creator] Seed: {config.seed}")
 
-    ctx = prepare(config)
-    run_dir = create_run(ctx, results_dir)
+    ctx, scene = inspect_scene(config)
+    run_dir = create_run(ctx, scene, results_dir)
     ctx.png_dir = runstore.png_dir(run_dir)
     manifest = runstore.load_manifest(run_dir)
     units = runstore.all_units(manifest)

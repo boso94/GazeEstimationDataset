@@ -5,7 +5,8 @@ Launched by orchestrator.py, one per CPU core in use:
     blender -b file.blend -t 1 --python worker.py -- --run-dir <run> --assignment <units.json>
 
 The configuration (including the seed) comes from the run's manifest, so every worker
-produces exactly the data the single-process generation would. Units already present in
+produces exactly the data the single-process generation would; the worker refuses to run
+if the scene differs from the one recorded in the manifest. Units already present in
 the run folder are skipped; the worker stops after its current unit when the run's STOP
 file appears.
 """
@@ -46,10 +47,9 @@ def main():
     print(f"[worker {os.getpid()}] {len(units)} units to compute, blend file: {bpy.data.filepath}")
 
     ctx = runAnalysis.prepare(config)
-    header = runAnalysis.build_header(ctx)
-    if header != manifest["header"] or len(ctx.camera_positions) != manifest["n_cameras"]:
+    if runAnalysis.build_header(ctx) != manifest["header"]:
         raise RuntimeError(
-            "The scene does not match the run: landmarks or camera positions differ from those recorded "
+            "The scene does not match the run: the landmark vertex groups differ from those recorded "
             "in the manifest. Was the .blend file modified after the run was created?")
     ctx.png_dir = runstore.png_dir(args.run_dir)
 
@@ -58,7 +58,8 @@ def main():
         print(f"[worker {os.getpid()}] unit {runstore.unit_name(unit)} done in {seconds:.2f}s")
 
     finished = runAnalysis.run_units(ctx, units, on_unit_done,
-                                     should_stop=lambda: runstore.stop_requested(args.run_dir))
+                                     should_stop=lambda: runstore.stop_requested(args.run_dir),
+                                     expected_scene=manifest["scene"])
     print(f"[worker {os.getpid()}] {'finished' if finished else 'stopped on request'}")
 
 

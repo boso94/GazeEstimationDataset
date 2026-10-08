@@ -4,7 +4,7 @@ Generates the dataset without the Blender interface, in parallel:
     blender -b file.blend --python <addon folder>/run_headless.py -- (--new | --resume) [--workers N]
 
   --new          start a new run with the settings saved in the .blend (Gaze Dataset Creator panel)
-  --resume       resume the most recent incomplete run with the same settings
+  --resume       resume the most recent incomplete run with the same settings and scene
   --workers N    number of parallel worker processes (default 1)
   --results-dir  where runs are stored (default: Results folder next to the .blend file)
 
@@ -14,6 +14,7 @@ Press Ctrl+C to stop: workers finish their current unit and the run can be resum
 import argparse
 import os
 import sys
+from dataclasses import asdict
 
 import bpy
 
@@ -57,20 +58,26 @@ def main():
         raise RuntimeError("No character selected in the Gaze Dataset Creator panel of this .blend file.")
     config = runAnalysis.build_config(props, orchestrator.read_addon_version(ADDON_DIR))
 
+    # Validates the scene and describes it: a run can only be resumed on the same settings and scene
+    ctx, scene = runAnalysis.inspect_scene(config)
+    resumable, why_not = runstore.find_resumable_run(results_dir, asdict(config), scene)
+
     if args.resume:
-        from dataclasses import asdict
-        run_dir = runstore.find_resumable_run(results_dir, asdict(config))
-        if run_dir is None:
-            raise RuntimeError(f"No incomplete run with the current settings in '{results_dir}'. "
-                               f"Use --new to start one.")
+        if resumable is None:
+            print(f"[Gaze Dataset Creator] Cannot resume: {why_not}\nUse --new to start a new run.")
+            sys.exit(2)
+        run_dir = resumable
         manifest = runstore.load_manifest(run_dir)
         print(f"[Gaze Dataset Creator] Resuming {run_dir} (seed {manifest['seed']}, "
               f"{runstore.count_done_units(run_dir)}/{manifest['total_units']} units done)")
     else:
+        if resumable is not None:
+            manifest = runstore.load_manifest(resumable)
+            print(f"[Gaze Dataset Creator] Note: the incomplete run {os.path.basename(resumable)} "
+                  f"({runstore.count_done_units(resumable)}/{manifest['total_units']} units) has the same settings; "
+                  f"use --resume to continue it instead. Starting a new run as requested.")
         print(f"[Gaze Dataset Creator] Seed: {config.seed}")
-        # Validates the scene and records header and camera count in the manifest
-        ctx = runAnalysis.prepare(config)
-        run_dir = runAnalysis.create_run(ctx, results_dir)
+        run_dir = runAnalysis.create_run(ctx, scene, results_dir)
 
     complete = orchestrator.run_workers(bpy.app.binary_path, bpy.data.filepath, run_dir, args.workers)
     sys.exit(0 if complete else 3)

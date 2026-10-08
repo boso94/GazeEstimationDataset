@@ -82,73 +82,99 @@ def run_workers(blender_bin, blend_file, run_dir, n_workers, poll_interval=2.0, 
     """
     Distributes the pending units of run_dir over n_workers background Blender processes
     and waits for them, printing progress. Ctrl+C asks the workers to stop after their
-    current unit. Merges the final CSV when every unit is done.
+    current unit. Merges the final CSV when every unit is done; units found corrupted
+    while merging are computed again automatically.
     Returns True if the run is complete.
     """
     manifest = runstore.load_manifest(run_dir)
-    runstore.clean_temporaries(run_dir)
+    removed = runstore.clean_temporaries(run_dir, manifest["n_cameras"])
+    if removed:
+        log(f"[Gaze Dataset Creator] Removed {removed} unit(s) left incomplete by an interrupted session.")
     runstore.clear_stop(run_dir)
+    if manifest["config"].get("render") and n_workers > 1:
+        log("[Gaze Dataset Creator] Rendering is enabled: using 1 worker.")
+        n_workers = 1
+
+    runstore.start_session(run_dir, n_workers)
+    try:
+        for _attempt in range(2):
+            if not _compute_pending(blender_bin, blend_file, run_dir, manifest, n_workers, poll_interval, log):
+                return False
+            try:
+                final = runstore.merge(run_dir)
+            except runstore.CorruptedUnitsError as e:
+                log(f"[Gaze Dataset Creator] {e} Computing them again...")
+                continue
+            log(f"[Gaze Dataset Creator] Run complete: {final}")
+            return True
+        log("[Gaze Dataset Creator] Units are still corrupted after being computed again: check the disk "
+            "and the worker logs, then resume the run.")
+        return False
+    finally:
+        runstore.end_session(run_dir)
+
+
+def _compute_pending(blender_bin, blend_file, run_dir, manifest, n_workers, poll_interval, log):
+    """Runs workers until every unit is done (True), or until they stop or fail (False)."""
     total = manifest["total_units"]
     pending = runstore.pending_units(run_dir, manifest)
+    if not pending:
+        return True
 
-    if pending:
-        n_workers = max(1, min(n_workers, len(pending)))
-        if manifest["config"].get("render") and n_workers > 1:
-            log("[Gaze Dataset Creator] Rendering is enabled: using 1 worker.")
-            n_workers = 1
-        # Striped assignment: neighbouring units (similar cost) go to different workers
-        assignments = [pending[k::n_workers] for k in range(n_workers)]
-        log(f"[Gaze Dataset Creator] {len(pending)}/{total} units to compute with {n_workers} worker(s). "
-            f"Logs: {runstore.logs_dir(run_dir)}")
+    n_workers = max(1, min(n_workers, len(pending)))
+    # Striped assignment: neighbouring units (similar cost) go to different workers
+    assignments = [pending[k::n_workers] for k in range(n_workers)]
+    log(f"[Gaze Dataset Creator] {len(pending)}/{total} units to compute with {n_workers} worker(s). "
+        f"Logs: {runstore.logs_dir(run_dir)}")
 
-        # Blender handles SIGINT itself in background mode, so Ctrl+C would never reach this
-        # loop as KeyboardInterrupt: install a Python handler for the duration of the run.
+    # Blender handles SIGINT itself in background mode, so Ctrl+C would never reach this
+    # loop as KeyboardInterrupt: install a Python handler for the duration of the run.
+    try:
+        previous_sigint = signal.signal(signal.SIGINT, _raise_keyboard_interrupt)
+    except ValueError:  # not in the main thread
+        previous_sigint = None
+
+    workers = []
+    done_at_start = total - len(pending)
+    t_start = time.monotonic()
+    try:
+        for k, units in enumerate(assignments):
+            workers.append(_launch_worker(blender_bin, blend_file, run_dir, k, units))
         try:
-            previous_sigint = signal.signal(signal.SIGINT, _raise_keyboard_interrupt)
-        except ValueError:  # not in the main thread
-            previous_sigint = None
-
-        workers = []
-        done_at_start = total - len(pending)
-        t_start = time.monotonic()
-        try:
-            for k, units in enumerate(assignments):
-                workers.append(_launch_worker(blender_bin, blend_file, run_dir, k, units))
+            last_done = -1
+            while any(proc.poll() is None for proc, _ in workers):
+                time.sleep(poll_interval)
+                done = runstore.count_done_units(run_dir)
+                if done != last_done:
+                    last_done = done
+                    computed = done - done_at_start
+                    elapsed = time.monotonic() - t_start
+                    eta = f", ETA {_format_duration(elapsed / computed * (total - done))}" if computed else ""
+                    log(f"  {done}/{total} units ({done / total * 100:.1f}%), elapsed {_format_duration(elapsed)}{eta}")
+        except KeyboardInterrupt:
+            log("[Gaze Dataset Creator] Stop requested: workers will stop after their current unit "
+                "(press Ctrl+C again to kill them now)...")
+            runstore.request_stop(run_dir)
             try:
-                last_done = -1
-                while any(proc.poll() is None for proc, _ in workers):
-                    time.sleep(poll_interval)
-                    done = runstore.count_done_units(run_dir)
-                    if done != last_done:
-                        last_done = done
-                        computed = done - done_at_start
-                        elapsed = time.monotonic() - t_start
-                        eta = f", ETA {_format_duration(elapsed / computed * (total - done))}" if computed else ""
-                        log(f"  {done}/{total} units ({done / total * 100:.1f}%), elapsed {_format_duration(elapsed)}{eta}")
+                for proc, _ in workers:
+                    proc.wait()
             except KeyboardInterrupt:
-                log("[Gaze Dataset Creator] Stop requested: workers will stop after their current unit "
-                    "(press Ctrl+C again to kill them now)...")
-                runstore.request_stop(run_dir)
-                try:
-                    for proc, _ in workers:
-                        proc.wait()
-                except KeyboardInterrupt:
-                    log("[Gaze Dataset Creator] Killing workers: the units they were computing will be recomputed on resume.")
-                    for proc, _ in workers:
-                        proc.kill()
-                    for proc, _ in workers:
-                        proc.wait()
-        finally:
-            for _, log_file in workers:
-                log_file.close()
-            if previous_sigint is not None:
-                signal.signal(signal.SIGINT, previous_sigint)
+                log("[Gaze Dataset Creator] Killing workers: the units they were computing will be recomputed on resume.")
+                for proc, _ in workers:
+                    proc.kill()
+                for proc, _ in workers:
+                    proc.wait()
+    finally:
+        for _, log_file in workers:
+            log_file.close()
+        if previous_sigint is not None:
+            signal.signal(signal.SIGINT, previous_sigint)
 
-        failed = [k for k, (proc, _) in enumerate(workers) if proc.returncode != 0]
-        for k in failed:
-            log_path = os.path.join(runstore.logs_dir(run_dir), f"worker_{k}.log")
-            log(f"[Gaze Dataset Creator] Worker {k} failed (exit code {workers[k][0].returncode}). "
-                f"Last lines of {log_path}:\n{_log_tail(log_path)}")
+    failed = [k for k, (proc, _) in enumerate(workers) if proc.returncode != 0]
+    for k in failed:
+        log_path = os.path.join(runstore.logs_dir(run_dir), f"worker_{k}.log")
+        log(f"[Gaze Dataset Creator] Worker {k} failed (exit code {workers[k][0].returncode}). "
+            f"Last lines of {log_path}:\n{_log_tail(log_path)}")
 
     remaining = len(runstore.pending_units(run_dir, manifest))
     if remaining:
@@ -156,6 +182,4 @@ def run_workers(blender_bin, blend_file, run_dir, n_workers, poll_interval=2.0, 
             f"Resume it with --resume.")
         return False
     runstore.clear_stop(run_dir)
-    final = runstore.merge(run_dir)
-    log(f"[Gaze Dataset Creator] Run complete: {final}")
     return True
