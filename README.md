@@ -223,6 +223,30 @@ Progress is written to the log line by line. To pause a generation started with 
 - `kill -INT <pid>`, equivalent to Ctrl+C;
 - or create the `STOP` file in the run folder.
 
+### Generating many characters in a batch
+
+`utility_scripts/generate_all.sh` generates every character in a folder, one character at a time. Each subfolder must contain exactly one `.blend` file, saved with the panel settings, and, for MetaHumans, its DNA files:
+
+```
+characters/
+  ada/      ada.blend  head.dna  body.dna
+  aera/     aera.blend head.dna  body.dna
+  ...
+```
+
+```bash
+caffeinate -i zsh utility_scripts/generate_all.sh "/path/to/characters"
+```
+
+- Results go to `Results/` inside each character folder. With a second argument, they go to `<results folder>/<character>` instead, e.g. on an external drive: `zsh utility_scripts/generate_all.sh "/path/to/characters" /Volumes/Disk/gaze_dataset`.
+- For each character: if a final CSV already exists, it is skipped; if an interrupted run exists, it is resumed; otherwise a new run is started. **To continue after an interruption, run the same command again.** To regenerate a character, rename or delete its results folder.
+- The final CSV is compressed with gzip (about 0.5 GB instead of 1.4 GB per MetaHuman with the default settings); pandas reads it directly with `pd.read_csv("dataset_gaze.csv.gz")`.
+- **Ctrl+C** pauses the character in progress and stops the batch. A character is not started if less than 4 GB of disk space is free.
+- A summary (completed / already done / paused / error) is printed at the end.
+- `caffeinate -i` keeps the Mac awake during the batch.
+
+Settings can be overridden with environment variables: `BLENDER`, `SCRIPT` (path of `run_headless.py`), `WORKERS` (default 8), `COMPRESS` (`0` to keep the plain CSV) and `MIN_FREE_GB`. The defaults are for macOS. On Linux, install `zsh` and set `BLENDER` and `SCRIPT`, as shown at the top of the script.
+
 ### Setting up a Linux server or VM
 
 A Linux server or VM does not need a desktop or an installer: Blender for Linux is an archive to extract. The setup below keeps **everything in one work folder**: Blender, its preferences and installed add-ons, the add-on zips and the scenes to process. It uses Blender's *portable* mode: when a folder named `portable` exists next to the Blender executable, Blender stores its preferences, add-ons and extensions there instead of in the user's home folder.
@@ -406,6 +430,7 @@ Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than pro
 ## Utility scripts
 
 - **`utility_scripts/visualize_dataset.py`**: visual check of the dataset outside Blender. Install its dependencies with `pip install -r utility_scripts/requirements.txt`. For each row it draws the landmarks and the gaze arrow, optionally over the PNG renders, and saves a summary collage. Set the paths (`CSV_PATH`, `OUTPUT_DIR`, `PNG_DIR`) at the top of the file, then run `python visualize_dataset.py`.
+- **`utility_scripts/generate_all.sh`**: batch generation of every character in a folder; see [Generating many characters in a batch](#generating-many-characters-in-a-batch).
 - **`utility_scripts/landmark_metahuman`**, **`vertexGroups.txt`**: lists of vertex and landmark indices used to build `config.py`.
 - **`utility_scripts/checkCentri.py`**, **`head_rotation.py`**, **`printer.py`**: small scripts to run from Blender's Text Editor to check vertex groups and head rotations.
 
