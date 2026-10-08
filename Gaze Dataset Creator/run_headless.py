@@ -5,7 +5,8 @@ Generates the dataset without the Blender interface, in parallel:
 
   --new          start a new run with the settings saved in the .blend (Gaze Dataset Creator panel)
   --resume       resume the most recent incomplete run with the same settings and scene
-  --workers N    number of parallel worker processes (default 1)
+  --workers N    number of parallel worker processes (default: performance cores on Apple
+                 silicon, half the CPUs elsewhere)
   --results-dir  where runs are stored (default: Results folder next to the .blend file)
 
 The addon and character_dna must be installed and enabled in Blender's preferences.
@@ -42,8 +43,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--new", action="store_true", help="start a new run")
     mode.add_argument("--resume", action="store_true", help="resume the latest incomplete run with the same settings")
-    parser.add_argument("--workers", type=int, default=1,
-                        help=f"parallel worker processes (this machine: {orchestrator.available_cpu_count()} CPUs)")
+    parser.add_argument("--workers", type=int, default=orchestrator.recommended_workers(),
+                        help=f"parallel worker processes (this machine: {orchestrator.available_cpu_count()} CPUs, "
+                             f"default {orchestrator.recommended_workers()})")
     parser.add_argument("--results-dir", default=None)
     args = parser.parse_args(argv)
 
@@ -51,6 +53,9 @@ def main():
         raise RuntimeError("run_headless.py must be run in background mode: blender -b file.blend --python ...")
     if args.workers < 1:
         parser.error("--workers must be at least 1")
+    warning = orchestrator.memory_warning(args.workers)
+    if warning:
+        print(f"[Gaze Dataset Creator] Warning: {warning}")
 
     results_dir = os.path.abspath(args.results_dir) if args.results_dir else runAnalysis.default_results_dir()
     props = bpy.context.scene.cs_props
@@ -79,7 +84,8 @@ def main():
         print(f"[Gaze Dataset Creator] Seed: {config.seed}")
         run_dir = runAnalysis.create_run(ctx, scene, results_dir)
 
-    complete = orchestrator.run_workers(bpy.app.binary_path, bpy.data.filepath, run_dir, args.workers)
+    runAnalysis.save_scene_snapshot(run_dir)
+    complete = orchestrator.run_workers(bpy.app.binary_path, run_dir, args.workers)
     sys.exit(0 if complete else 3)
 
 

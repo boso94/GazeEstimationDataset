@@ -5,6 +5,7 @@ headless orchestrator and the worker processes.
     <results_dir>/<YYYYmmdd-HHMMSS>_<fingerprint[:8]>/
         manifest.json        config (incl. seed), scene description, header, unit counts,
                              status, sessions
+        scene.blend          copy of the scene the workers load (saved at every start/resume)
         units/<unit>/        one folder per completed work unit, one CSV per camera
         units/.tmp-*         unit being written (renamed to <unit> when complete)
         assignments/         units assigned to each worker process
@@ -35,6 +36,7 @@ LOGS_DIR = "logs"
 PNG_DIR = "PNG"
 STOP_FILE = "STOP"
 FINAL_CSV_NAME = "dataset_gaze.csv"
+SNAPSHOT_NAME = "scene.blend"
 TMP_PREFIX = ".tmp-"
 
 STATUS_RUNNING = "running"
@@ -66,6 +68,10 @@ def logs_dir(run_dir):
 
 def final_csv_path(run_dir):
     return os.path.join(run_dir, FINAL_CSV_NAME)
+
+
+def snapshot_path(run_dir):
+    return os.path.join(run_dir, SNAPSHOT_NAME)
 
 
 # --- Filesystem helpers ---

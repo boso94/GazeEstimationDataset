@@ -908,6 +908,18 @@ def create_run(ctx, scene, results_dir):
     return run_dir
 
 
+def save_scene_snapshot(run_dir):
+    """
+    Saves a copy of the current scene in the run folder: the worker processes load it from
+    disk, so the user's .blend file does not need to be saved (and is left untouched: same
+    path, unsaved changes kept). Relative paths are remapped to stay valid from the run folder.
+    """
+    import runstore
+    path = runstore.snapshot_path(run_dir)
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=True)
+    return path
+
+
 def generate_dataset(config, results_dir=None):
     """Generates the whole dataset inside this Blender process. Returns the run folder;
     the CSV is <run folder>/dataset_gaze.csv."""
