@@ -142,6 +142,7 @@ blender -b scene.blend --python-exit-code 1 --python "<addon folder>/run_headles
 | `--resume` | Resume the most recent incomplete run with the same settings and scene. If there is no compatible run, explains what differs |
 | `--workers N` | Number of parallel processes. Default: performance cores on Apple silicon, half the CPUs elsewhere |
 | `--results-dir DIR` | Where runs are created (default: the `Results` folder next to the `.blend` file) |
+| `--dna-dir DIR` | Folder containing the MetaHuman DNA files (`head.dna`, `body.dna`), when the paths saved in the `.blend` file do not exist on this machine. See [Moving a MetaHuman scene to another machine](#moving-a-metahuman-scene-to-another-machine) |
 
 **Exactly one** of `--new` and `--resume` is required, so restarting or resuming is always an explicit choice. With `--new`, if a compatible incomplete run already exists, you are told (*"use --resume to continue it instead"*), but a new run is started anyway.
 
@@ -240,7 +241,32 @@ blender -b --python-expr "import addon_utils; print(addon_utils.check('Gaze Data
 
 It must print `(True, True)`.
 
-> ⚠️ **Moving a MetaHuman scene to another machine needs care.** The `character_dna` rig instance stores the **absolute** paths of the `head.dna` and `body.dna` files, and the `.blend` file links the `face_board.blend` library from the extension folder with an absolute path. *File → External Data → Pack Resources* does **not** include these files. On the target machine the `.dna` files must be copied and the paths updated. This scenario has not been verified yet: see [Known limitations](#known-limitations).
+If you no longer have the original `character_dna` zip, you can rebuild it from the folder where the extension is installed on another machine (it contains the native libraries for Windows, macOS and Linux). For example, on macOS:
+
+```bash
+cd ~/"Library/Application Support/Blender/5.1/extensions/user_default/character_dna"
+zip -r ~/character_dna.zip . -x "*__pycache__*" "*.DS_Store"
+```
+
+### Moving a MetaHuman scene to another machine
+
+The `.blend` file does not contain the MetaHuman **DNA files** (`head.dna`, `body.dna`): the `character_dna` rig instance only stores their paths, and *File → External Data → Pack Resources* does not include them. Without the DNA files the eyes cannot move. If they are missing, generation stops immediately and reports which file was not found.
+
+Copy the DNA files together with the `.blend` file, for example in one folder:
+
+```
+ada/
+  ada.blend
+  head.dna
+  body.dna
+```
+
+Then use either of these:
+
+- **Relative paths (recommended).** Before copying the folder, set the DNA paths in the `character_dna` panel to `//head.dna` and `//body.dna` (relative to the `.blend` file) and save. The folder then works on any machine, with no options needed.
+- **`--dna-dir`.** Keep the paths saved in the `.blend` file and tell `run_headless.py` where the DNA files are on this machine: `--dna-dir ~/ada`. Only the file names saved in the `.blend` file are used.
+
+The `face_board.blend` path that Blender lists among the external files of a MetaHuman scene is not needed: the face board data was copied into the `.blend` file when the character was created.
 
 ## Output
 
@@ -297,7 +323,7 @@ Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than pro
 
 ## Known limitations
 
-- **Moving a MetaHuman scene to another machine** (for example a Linux VM): the absolute paths of the `.dna` files and of the `face_board.blend` library must be valid on the target machine. Not verified yet.
+- **Linux VM**: moving a MetaHuman scene with its DNA files, and running `character_dna` on Linux, have been prepared and tested on macOS, but not yet on an actual Linux machine.
 - **Rendering** uses EEVEE, which needs a graphics context (GPU). On a server without a user interface, generate the CSV only.
 - Headless mode and parallel generation have been verified on macOS. Windows and Linux are supported by the code but not yet tested in practice; in particular, Ctrl+C on Windows has not been tried, while the `STOP` file works on every system.
 - A run started with one version of the addon **cannot be resumed with a different version**. This is intentional, so that one dataset never mixes data produced by different code.

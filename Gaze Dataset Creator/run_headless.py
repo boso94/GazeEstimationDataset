@@ -8,6 +8,8 @@ Generates the dataset without the Blender interface, in parallel:
   --workers N    number of parallel worker processes (default: performance cores on Apple
                  silicon, half the CPUs elsewhere)
   --results-dir  where runs are stored (default: Results folder next to the .blend file)
+  --dna-dir      folder containing the character_dna DNA files (head.dna, body.dna), when
+                 the paths saved in the .blend are not valid on this machine
 
 The addon and character_dna must be installed and enabled in Blender's preferences.
 Press Ctrl+C to stop: workers finish their current unit and the run can be resumed later.
@@ -47,6 +49,9 @@ def main():
                         help=f"parallel worker processes (this machine: {orchestrator.available_cpu_count()} CPUs, "
                              f"default {orchestrator.recommended_workers()})")
     parser.add_argument("--results-dir", default=None)
+    parser.add_argument("--dna-dir", default=None,
+                        help="folder with the MetaHuman DNA files (head.dna, body.dna), if the paths saved "
+                             "in the .blend do not exist on this machine")
     args = parser.parse_args(argv)
 
     if not bpy.app.background:
@@ -58,6 +63,10 @@ def main():
         print(f"[Gaze Dataset Creator] Warning: {warning}")
 
     results_dir = os.path.abspath(args.results_dir) if args.results_dir else runAnalysis.default_results_dir()
+    if args.dna_dir:
+        if not os.path.isdir(args.dna_dir):
+            parser.error(f"--dna-dir: '{args.dna_dir}' is not a folder")
+        runAnalysis.set_dna_dir(args.dna_dir)
     props = bpy.context.scene.cs_props
     if not props.human:
         raise RuntimeError("No character selected in the Gaze Dataset Creator panel of this .blend file.")

@@ -356,6 +356,40 @@ class GenerationContext:
     png_dir: str = None
 
 
+def _character_dna_module(submodule):
+    """A submodule of the character_dna extension, whichever repository it was installed from
+    (e.g. bl_ext.user_default.character_dna or bl_ext.polyhammer.character_dna_pro), or None."""
+    import importlib
+    for addon in bpy.context.preferences.addons:
+        if "character_dna" in addon.module.lower():
+            try:
+                return importlib.import_module(f"{addon.module}.{submodule}")
+            except ImportError:
+                continue
+    return None
+
+
+def character_dna_rig_instances():
+    """The character_dna rig instances of the current scene (empty if character_dna is not installed)."""
+    constants = _character_dna_module("constants")
+    if constants is None:
+        return []
+    scene_props = getattr(bpy.context.scene, constants.ToolInfo.NAME, None)
+    return list(scene_props.rig_instance_list) if scene_props else []
+
+
+def set_dna_dir(dna_dir):
+    """Points the DNA files of every rig instance to dna_dir (same file names). Used when the
+    scene was moved to another machine and the DNA files are in a different folder."""
+    for rig_inst in character_dna_rig_instances():
+        for attr in ("head_dna_file_path", "body_dna_file_path"):
+            old = getattr(rig_inst, attr)
+            if old:
+                new = os.path.join(os.path.abspath(dna_dir), os.path.basename(bpy.path.abspath(old)))
+                setattr(rig_inst, attr, new)
+                print(f"[Gaze Dataset Creator] {rig_inst.name} {attr}: {new}")
+
+
 def prepare(config):
     """Looks up and validates every Blender object the run needs. Does not modify the scene
     except for switching the eye controller armature to Pose Mode."""
@@ -434,34 +468,13 @@ def prepare(config):
     # Fix: we cache the window-manager props and force the flag True before each call.
     rig_inst = None
     _dna_wm_props = None
-    try:
-        import importlib
-        # Find character_dna regardless of which repository it is installed from
-        # (e.g. bl_ext.user_default.character_dna or bl_ext.polyhammer.character_dna_pro).
-        _dna_candidates = [
-            a.module for a in bpy.context.preferences.addons
-            if 'character_dna' in a.module.lower()
-        ]
-        _dna_mod = None
-        for _candidate in _dna_candidates:
-            try:
-                _dna_mod = importlib.import_module(_candidate)
-                break
-            except ImportError:
-                continue
-        if _dna_mod is not None:
-            _ToolInfo = importlib.import_module(_dna_mod.__name__ + ".constants").ToolInfo
-            _dna_utils = importlib.import_module(_dna_mod.__name__ + ".utilities")
-            _scene_props = getattr(bpy.context.scene, _ToolInfo.NAME, None)
-            if _scene_props:
-                for _ri in _scene_props.rig_instance_list:
-                    if _ri.face_board and _ri.face_board.name == config.character_rig:
-                        rig_inst = _ri
-                        break
-            if rig_inst is not None:
-                _dna_wm_props = _dna_utils.get_addon_window_manager_properties()
-    except Exception:
-        pass
+    _dna_utils = _character_dna_module("utilities")
+    for _ri in character_dna_rig_instances():
+        if _ri.face_board and _ri.face_board.name == config.character_rig:
+            rig_inst = _ri
+            break
+    if rig_inst is not None and _dna_utils is not None:
+        _dna_wm_props = _dna_utils.get_addon_window_manager_properties()
 
     # For MetaHuman characters, rig_inst is mandatory: without it CTRL_C_eye changes
     # never reach the mesh and the entire dataset is silently generated with fixed eyes.
@@ -477,6 +490,18 @@ def prepare(config):
             f"then press Generate Dataset again."
         )
     if rig_inst is not None:
+        # Without its DNA files the rig instance is never initialized and evaluate() silently
+        # does nothing: the eyes would stay still for the whole dataset.
+        for component, path_attr in (("head", "head_dna_file_path"), ("body", "body_dna_file_path")):
+            if getattr(rig_inst, f"{component}_valid", True):
+                continue
+            path = getattr(rig_inst, path_attr, "")
+            raise RuntimeError(
+                f"[Gaze Dataset Creator] The {component} DNA file of rig instance '{rig_inst.name}' was not found:\n"
+                f"  path: '{path}' -> '{bpy.path.abspath(path) if path else ''}'\n"
+                f"  Without it character_dna cannot move the eyes. Fix: set the {component.capitalize()} DNA File "
+                f"in the character_dna panel (a path relative to the .blend, e.g. //{component}.dna, keeps working "
+                f"when the folder is moved), or use run_headless.py --dna-dir <folder with the .dna files>.")
         print(f"[Gaze Dataset Creator] character_dna rig instance found: OK")
     else:
         print(f"[Gaze Dataset Creator] character_dna not present, skipping DNA evaluation (MB Lab mode)")
@@ -848,6 +873,24 @@ def inspect_scene(config):
         _restore_scene(ctx)
 
 
+def _check_eyes_move(ctx, rows_by_camera):
+    """
+    Fails if the eyes did not follow the eye controller in the first unit computed: the gaze
+    samples of a unit are different controller positions, so the gaze direction must change.
+    Catches a character_dna rig instance that is not initialized (e.g. DNA files missing),
+    which would otherwise silently produce a dataset with the eyes always looking the same way.
+    """
+    if ctx.rig_inst is not None and not getattr(ctx.rig_inst, "head_initialized", True):
+        raise RuntimeError(f"[Gaze Dataset Creator] character_dna did not initialize rig instance "
+                           f"'{ctx.rig_inst.name}' (are its DNA files readable?): the eyes cannot move.")
+    rows = rows_by_camera[0]
+    if len(rows) > 1 and ctx.config.larghezza > 0 and len({tuple(row[0:3]) for row in rows}) == 1:
+        raise RuntimeError(
+            "[Gaze Dataset Creator] The eyes do not move: every gaze sample of the first unit has the same gaze "
+            "direction. For MetaHuman characters, check that character_dna is enabled and the rig instance's DNA "
+            "files exist; for MB-Lab, check the eye controller bone.")
+
+
 def run_units(ctx, units, on_unit_done, should_stop=None, expected_scene=None):
     """
     Computes the given work units ((head_idx, gaze_row) pairs) and passes each result to
@@ -880,11 +923,15 @@ def run_units(ctx, units, on_unit_done, should_stop=None, expected_scene=None):
         # long as view_layer.update() runs before each read (which _evaluate_pose does).
         ctx.depsgraph = bpy.context.evaluated_depsgraph_get()
 
+        checked = False
         for unit in units:
             if should_stop is not None and should_stop():
                 return False
             t0 = time.perf_counter()
             rows_by_camera = process_unit(ctx, *unit)
+            if not checked:
+                _check_eyes_move(ctx, rows_by_camera)
+                checked = True
             on_unit_done(unit, rows_by_camera, time.perf_counter() - t0)
         return True
     finally:
@@ -916,7 +963,21 @@ def save_scene_snapshot(run_dir):
     """
     import runstore
     path = runstore.snapshot_path(run_dir)
-    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=True)
+    # relative_remap fixes Blender's own paths (images, libraries...) but not the DNA file paths
+    # of character_dna: a //relative path would point inside the run folder. Write them as
+    # absolute paths in the copy, then restore the user's values.
+    original = []
+    for rig_inst in character_dna_rig_instances():
+        for attr in ("head_dna_file_path", "body_dna_file_path"):
+            value = getattr(rig_inst, attr)
+            if value.startswith("//"):
+                original.append((rig_inst, attr, value))
+                setattr(rig_inst, attr, bpy.path.abspath(value))
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=True)
+    finally:
+        for rig_inst, attr, value in original:
+            setattr(rig_inst, attr, value)
     return path
 
 
