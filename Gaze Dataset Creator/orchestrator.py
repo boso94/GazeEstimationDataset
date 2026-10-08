@@ -279,7 +279,8 @@ class RunController:
 
     def _workers_exited(self):
         self._close_logs()
-        stop_requested = self.state == self.STOPPING
+        # Also a STOP file created by hand in the run folder (pause without Ctrl+C)
+        stop_requested = self.state == self.STOPPING or runstore.stop_requested(self.run_dir)
         failed = [k for k, (proc, _) in enumerate(self._workers) if proc.returncode != 0]
         if not stop_requested:
             for k in failed:
