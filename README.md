@@ -1,313 +1,303 @@
 # Gaze Dataset Creator
 
-Addon per Blender che genera **dataset sintetici per la stima dello sguardo** (*gaze estimation*).
+A Blender addon that generates **synthetic datasets for gaze estimation**.
 
-Un manichino 3D (MetaHuman oppure MB-Lab) viene messo in posa con diverse rotazioni della testa e direzioni dello sguardo e osservato da più camere. Per ogni combinazione l'addon registra in un CSV:
+A 3D character (MetaHuman or MB-Lab) is posed with different head rotations and gaze directions and observed from multiple cameras. For every combination, the addon writes to a CSV file:
 
-- la direzione dello sguardo nello spazio della camera;
-- la posa della testa (rotazione e traslazione) rispetto alla camera;
-- i parametri intrinseci della camera;
-- le coordinate 2D in pixel dei landmark facciali, con gli indici di [MediaPipe Face Mesh](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker).
+- the gaze direction in camera space;
+- the head pose (rotation and translation) relative to the camera;
+- the camera intrinsics;
+- the 2D pixel coordinates of the facial landmarks, indexed as in [MediaPipe Face Mesh](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker).
 
-Le annotazioni sono esatte per costruzione, perché calcolate dalla geometria della scena, e il numero di combinazioni è limitato solo dal tempo di calcolo.
+The annotations are exact by construction, because they are computed from the scene geometry, and the number of combinations is limited only by computing time.
 
-## Caratteristiche
+## Features
 
-- **Multi-vista.** Ogni posa (testa + sguardo) viene calcolata una volta sola e proiettata su tutte le camere: 25 posizioni su una sfera attorno al volto, oppure una sola camera fissa.
-- **Generazione parallela.** Il lavoro viene distribuito su più processi Blender in background, uno per core. Sul pannello si sceglie il numero di core; il massimo dipende dalla macchina.
-- **Pausa e ripresa.** Una generazione si può mettere in pausa e riprendere dal punto in cui si era fermata, anche dopo giorni, dopo aver chiuso Blender o dopo un crash.
-- **Modalità headless.** La generazione si lancia da terminale senza interfaccia grafica, per esempio su un server o una VM con molti core.
-- **Riproducibilità.** Ogni run ha un *seed* registrato nel suo manifest. Stesse impostazioni, stessa scena e stesso seed producono lo stesso CSV, identico byte per byte, qualunque sia il numero di core usati e anche se la generazione è stata interrotta e ripresa.
-- **Render opzionali.** Si possono salvare anche le immagini PNG (EEVEE) corrispondenti alle pose.
+- **Multi-view.** Each pose (head + gaze) is evaluated once and projected onto every camera: 25 positions on a sphere around the face, or a single fixed camera.
+- **Parallel generation.** The work is split across several background Blender processes, one per core. You choose the number of cores in the panel; the maximum depends on the machine.
+- **Pause and resume.** A generation can be paused and resumed where it stopped, even days later, after closing Blender or after a crash.
+- **Headless mode.** Generation can be started from a terminal without the user interface, for example on a server or a VM with many cores.
+- **Reproducibility.** Every run has a *seed* recorded in its manifest. The same settings, scene and seed produce the same CSV, byte for byte, whatever the number of cores and even if the generation was interrupted and resumed.
+- **Optional renders.** PNG images (EEVEE) of the poses can be saved as well.
 
-## Requisiti
+## Requirements
 
-- **Blender 5.1** o successivo.
-- Per i personaggi **MetaHuman**: l'estensione **`character_dna`**, installata e abilitata. Gestisce la deformazione del volto (RigLogic): senza di essa gli occhi non si muovono e l'addon si ferma con un errore esplicito.
-- Per i personaggi **MB-Lab**: [CharMorph](https://github.com/Upliner/CharMorph) (testato con la 0.4.0) e l'addon **Rigify** abilitato (*Edit → Preferences → Add-ons → Rigify*).
+- **Blender 5.1** or later.
+- For **MetaHuman** characters: the **`character_dna`** extension, installed and enabled. It drives the facial deformation (RigLogic): without it the eyes do not move, and the addon stops with an explicit error.
 
-## Struttura del repository
+## Repository layout
 
 ```
-Gaze Dataset Creator/      l'addon (la cartella da installare in Blender)
-  __init__.py              pannello, operatori e proprietà dell'interfaccia
-  config.py                indici dei vertici e parametri dei rig per ogni personaggio
-  setup.py                 preparazione della scena (vertex group, sfera, camera, luci)
-  runAnalysis.py           calcolo delle pose e delle righe del CSV
-  runstore.py              cartella della run: manifest, unità di lavoro, CSV finale
-  orchestrator.py          avvio e controllo dei processi worker
-  worker.py                processo worker (Blender in background)
-  run_headless.py          generazione da terminale
-  intrinsic_matrix.py      parametri intrinseci della camera
-utility_scripts/           script di supporto (verifica visiva del dataset, indici dei landmark)
+Gaze Dataset Creator/      the addon (the folder to install in Blender)
+  __init__.py              panel, operators and UI properties
+  config.py                vertex indices and rig parameters for each character
+  setup.py                 scene preparation (vertex groups, sphere, camera, lights)
+  runAnalysis.py           pose evaluation and CSV rows
+  runstore.py              run folder: manifest, work units, final CSV
+  orchestrator.py          starts and monitors the worker processes
+  worker.py                worker process (background Blender)
+  run_headless.py          generation from the terminal
+  intrinsic_matrix.py      camera intrinsics
+utility_scripts/           helper scripts (visual check of the dataset, landmark indices)
 ```
 
-## Installazione
+## Installation
 
-1. Crea lo zip dell'addon dalla cartella del repository:
+1. Zip the addon from the repository folder:
 
    ```bash
    zip -r gaze_dataset_creator.zip "Gaze Dataset Creator" -x "*/__pycache__/*" "*/.DS_Store"
    ```
 
-   Su Windows: tasto destro sulla cartella `Gaze Dataset Creator` → *Comprimi in file ZIP*.
+   On Windows: right-click the `Gaze Dataset Creator` folder → *Compress to ZIP file*.
 
-2. In Blender: **Edit → Preferences → Add-ons → Install from Disk** e scegli lo zip. Se è installata una versione precedente, disattivala e rimuovila prima.
-3. Il pannello compare in **Vista 3D → Sidebar (tasto N) → Gaze Dataset Creator**.
+2. In Blender: **Edit → Preferences → Add-ons → Install from Disk** and select the zip. If an older version is installed, disable and remove it first.
+3. The panel appears in **3D Viewport → Sidebar (N key) → Gaze Dataset Creator**.
 
-Per l'installazione da riga di comando, senza interfaccia, vedi [Installazione su un server](#installazione-su-un-server-senza-interfaccia).
+To install from the command line, without the user interface, see [Installing on a server](#installing-on-a-server-without-a-user-interface).
 
-## Preparazione della scena
+## Scene preparation
 
-### Personaggi supportati
+### Supported characters
 
-Nel campo **Mesh** del pannello va indicato:
+In the panel's **Mesh** field, enter:
 
-| Personaggio | Valore del campo *Mesh* | Oggetti attesi nella scena |
+| Character | *Mesh* field | Objects expected in the scene |
 |---|---|---|
-| **MetaHuman** | `<nome>_head_lod0_mesh`, per esempio `Ada_head_lod0_mesh` | mesh `<nome>_head_lod0_mesh`, `<nome>_eyeLeft_lod0_mesh`, `<nome>_eyeRight_lod0_mesh`; armature `<nome>_face_gui` (con l'osso `CTRL_C_eye`) e `<nome>_body_rig` (con l'osso `head`) |
-| **MB-Lab** | `mb_male` oppure `mb_female` | mesh `mb_male`/`mb_female` e armatura `<nome>_rig` (ossa `eyes` e `head`) |
+| **MetaHuman** | `<name>_head_lod0_mesh`, e.g. `Ada_head_lod0_mesh` | meshes `<name>_head_lod0_mesh`, `<name>_eyeLeft_lod0_mesh`, `<name>_eyeRight_lod0_mesh`; armatures `<name>_face_gui` (with the `CTRL_C_eye` bone) and `<name>_body_rig` (with the `head` bone) |
+| **MB-Lab** | `mb_male` or `mb_female` | mesh `mb_male`/`mb_female` and armature `<name>_rig` (bones `eyes` and `head`) |
 
-Per aggiungere un nuovo tipo di personaggio bisogna aggiungere un `case` a tutte le funzioni `load*` di `config.py` e la creazione dei vertex group in `setup.py` (`setupCharacter`).
+To add a new character type, add a `case` to every `load*` function in `config.py` and the vertex group creation in `setup.py` (`setupCharacter`).
 
-**MetaHuman.** Il personaggio dev'essere gestito da `character_dna`, che deve averne registrato il *rig instance*. Se la generazione segnala *"character_dna rig instance not found"*, seleziona `<nome>_face_gui` nella vista 3D, entra una volta in Pose Mode e riprova.
+**MetaHuman.** The character must be managed by `character_dna`, which must have registered its *rig instance*. If generation reports *"character_dna rig instance not found"*, select `<name>_face_gui` in the 3D Viewport, enter Pose Mode once and try again.
 
-**MB-Lab (CharMorph).**
-- Scegli la base "MB-Lab male" o "MB-Lab female" e clicca *Import character*.
-- Imposta a piacimento *Type*, *Presets*, *Age*, *Mass* e *Tone* nella scheda *Morphing*. La scheda *Randomize* serve a variare i parametri.
-- Nella scheda *Rig*, verifica che sia selezionato *Tweaked*.
-- Nella scheda *Finalization*:
-  - imposta *Apply morphs* su *Full apply* e *Expressions* su *Character*;
-  - spunta *Smooth morphing*;
-  - clicca *Finalize*.
+### Setup buttons
 
-### Pulsanti di setup
+Once per scene, in the panel's **Setup** section, in this order:
 
-Una volta per ogni scena, nella sezione **Setup** del pannello e in quest'ordine:
+1. **Setup Character.** Creates the vertex groups of landmarks, eyes and pupils on the meshes, then moves the origin of the head mesh to the centre of the face.
+2. **Setup Sphere.** Creates the `SferaCamere` object, with the 25 camera positions (`PosizioniCamera` group) and the fixed camera position (`FixedCamera` group).
+3. **Setup Camera.** Adds a *Track To* constraint towards the face to the `Camera` object, sets its focal length to 100 mm and, if the scene has no active camera, makes `Camera` the active one.
+4. **Setup Lights.** ⚠️ Deletes every light in the scene and creates two point lights.
 
-1. **Setup Character.** Crea sulle mesh i vertex group dei landmark, degli occhi e delle pupille, poi sposta l'origine della mesh della testa al centro del volto.
-2. **Setup Sphere.** Crea l'oggetto `SferaCamere`, con le 25 posizioni delle camere (gruppo `PosizioniCamera`) e la posizione della camera fissa (gruppo `FixedCamera`).
-3. **Setup Camera.** Aggiunge alla camera `Camera` un vincolo *Track To* verso il volto, imposta la focale a 100 mm e, se la scena non ha una camera attiva, rende attiva `Camera`.
-4. **Setup Lights.** ⚠️ Elimina tutte le luci della scena e crea due luci puntiformi.
+The scene must have an **active camera**. If it has none, generation stops with a message explaining how to set it (Ctrl+Numpad0).
 
-La scena deve avere una **camera attiva**. Se manca, la generazione si ferma con un messaggio che spiega come impostarla (Ctrl+Numpad0).
+## Generating from the panel
 
-## Generazione dal pannello
+### Parameters
 
-### Parametri
-
-| Parametro | Significato |
+| Parameter | Meaning |
 |---|---|
-| **Gaze columns / rows** | Griglia delle direzioni dello sguardo: *columns* × *rows* posizioni del controllo degli occhi per ogni posa della testa (default 24 × 18 = 432) |
-| **Uniform Gaze Sampling** | Invece della griglia, *columns* × *rows* direzioni estratte a caso in modo uniforme |
-| **Gaze rand. (Grid)** | Variazione casuale delle posizioni della griglia (frazione, 0 = nessuna) |
-| **Yaw / Pitch Range** | Ampiezza in gradi delle rotazioni della testa (default 80°, cioè da −40° a +40°) |
-| **Yaw / Pitch steps** | Numero di rotazioni per asse (default 10 × 10 = 100 pose della testa) |
-| **Head rand.** | Variazione casuale delle rotazioni della testa (frazione) |
-| **Fixed camera** | Usa una sola camera invece delle 25 posizioni sulla sfera |
-| **Render** | Salva anche i PNG. Con **Pre-pose Rendering** viene fatto un render per camera e posa della testa; senza, un render per ogni combinazione |
-| **Workers** | Processi paralleli (core) da usare; vedi sotto |
+| **Gaze columns / rows** | Grid of gaze directions: *columns* × *rows* positions of the eye controller for each head pose (default 24 × 18 = 432) |
+| **Uniform Gaze Sampling** | Instead of the grid, *columns* × *rows* directions drawn uniformly at random |
+| **Gaze rand. (Grid)** | Random variation of the grid positions (a fraction, 0 = none) |
+| **Yaw / Pitch Range** | Range of the head rotations, in degrees (default 80°, i.e. from −40° to +40°) |
+| **Yaw / Pitch steps** | Number of rotations per axis (default 10 × 10 = 100 head poses) |
+| **Head rand.** | Random variation of the head rotations (a fraction) |
+| **Fixed camera** | Use a single camera instead of the 25 positions on the sphere |
+| **Render** | Also save PNG renders. With **Pre-pose Rendering**, one render per camera and head pose; without it, one render per combination |
+| **Workers** | Parallel processes (cores) to use; see below |
 
-Il numero di righe del CSV è *camere × pose della testa × direzioni dello sguardo*. Con i valori di default e le 25 camere: 25 × 100 × 432 = **1.080.000 righe**, circa 1,4 GB con un MetaHuman.
+The number of CSV rows is *cameras × head poses × gaze directions*. With the default values and 25 cameras: 25 × 100 × 432 = **1,080,000 rows**, about 1.4 GB with a MetaHuman.
 
-Con la randomizzazione attiva, **tutte le camere vedono le stesse pose**: ogni posa casuale viene ripresa da tutte le posizioni (dataset multi-vista).
+With randomization enabled, **every camera sees the same poses**: each random pose is captured from all positions (multi-view dataset).
 
-### Workers (core)
+### Workers (cores)
 
-Il menù **Workers** va da 1 al numero di CPU della macchina. Il valore consigliato è segnato come *(recommended)*:
-- sui Mac con processore Apple, il numero di core *performance*;
-- altrove, metà delle CPU logiche, che sui processori x86 corrisponde di solito ai core fisici.
+The **Workers** menu goes from 1 to the number of CPUs of the machine. The recommended value is marked *(recommended)*:
+- on Apple silicon Macs, the number of *performance* cores;
+- elsewhere, half the logical CPUs, which on x86 processors is usually the number of physical cores.
 
-Con **Render** attivo si usa sempre un solo worker. Se i worker scelti rischiano di non stare nella memoria disponibile (circa 0,5 GB l'uno con un MetaHuman), compare un avviso.
+When **Render** is enabled, a single worker is always used. If the selected workers may not fit in the available memory (about 0.5 GB each with a MetaHuman), a warning is shown.
 
-### Avvio, pausa e ripresa
+### Start, pause and resume
 
-- **Generate Dataset** avvia una nuova run. **Blender resta utilizzabile** durante la generazione, e il pannello mostra:
-  - la barra di avanzamento con il tempo stimato;
-  - **Pause:** i worker si fermano dopo l'unità di lavoro in corso, e la run resta riprendibile;
-  - **Stop now:** i worker vengono terminati subito; le unità che stavano calcolando verranno ricalcolate alla ripresa;
-  - **Open folder:** apre la cartella della run.
-- Le run non completate compaiono nel riquadro **Incomplete runs**, con la percentuale e il pulsante **Resume**. Una run si può riprendere solo con **le stesse impostazioni e la stessa scena** (camera, risoluzione, posizioni delle camere, geometria del personaggio, versione dell'addon). Se qualcosa è cambiato, il pulsante diventa *Settings differ* e cliccandolo vedi cosa è cambiato, per esempio `setting 'yaw_cols': 10 -> 12`.
-- Se chiudi Blender durante una run, i worker si fermano dopo l'unità in corso e la run resta riprendibile.
+- **Generate Dataset** starts a new run. **Blender stays usable** while it runs, and the panel shows:
+  - a progress bar with the estimated time left;
+  - **Pause:** the workers stop after the work unit in progress, and the run can be resumed;
+  - **Stop now:** the workers are killed immediately; the units they were computing are recomputed on resume;
+  - **Open folder:** opens the run folder.
+- Incomplete runs are listed in the **Incomplete runs** box, with their progress and a **Resume** button. A run can only be resumed with **the same settings and the same scene** (camera, resolution, camera positions, character geometry, addon version). If something changed, the button reads *Settings differ*, and clicking it shows what changed, for example `setting 'yaw_cols': 10 -> 12`.
+- If you close Blender while a run is in progress, the workers stop after their current unit and the run can be resumed.
 
-**Non serve salvare il `.blend` prima di generare**, basta che sia stato salvato almeno una volta: i risultati vengono scritti accanto al file. A ogni avvio o ripresa l'addon salva una copia della scena nella cartella della run (`scene.blend`) e i worker usano quella. Il file su cui stai lavorando non viene modificato.
+**You do not need to save the `.blend` file before generating**, as long as it has been saved at least once: results are written next to it. At every start or resume the addon saves a copy of the scene in the run folder (`scene.blend`), which the workers load. The file you are working on is not modified.
 
-## Generazione headless (da terminale)
+## Headless generation (from the terminal)
 
-La generazione si può lanciare senza interfaccia grafica, per esempio su un server con molti core. Le impostazioni sono quelle **salvate nel pannello del `.blend`**, quindi prepara e salva la scena in Blender come al solito, poi lancia:
+Generation can run without the user interface, for example on a server with many cores. It uses the settings **saved in the panel of the `.blend` file**: prepare and save the scene in Blender as usual, then run:
 
 ```bash
-blender -b scena.blend --python-exit-code 1 --python "<cartella addon>/run_headless.py" -- --new --workers 8
+blender -b scene.blend --python-exit-code 1 --python "<addon folder>/run_headless.py" -- --new --workers 8
 ```
 
-- `-b` avvia Blender in background, senza interfaccia.
-- `--python-exit-code 1` fa uscire Blender con codice 1 se lo script incontra un errore; senza, Blender esce sempre con 0.
-- Gli argomenti dopo `--` sono quelli di `run_headless.py`.
+- `-b` starts Blender in background mode, without the user interface.
+- `--python-exit-code 1` makes Blender exit with code 1 if the script raises an error; without it, Blender always exits with 0.
+- The arguments after `--` are passed to `run_headless.py`.
 
-### Opzioni
+### Options
 
-| Opzione | Significato |
+| Option | Meaning |
 |---|---|
-| `--new` | Avvia una nuova run |
-| `--resume` | Riprende la run incompleta più recente con le stesse impostazioni e la stessa scena. Se non ce n'è una compatibile, spiega cosa è diverso |
-| `--workers N` | Numero di processi paralleli. Default: core performance sui Mac Apple, metà delle CPU altrove |
-| `--results-dir CARTELLA` | Dove creare le run (default: cartella `Results` accanto al `.blend`) |
+| `--new` | Start a new run |
+| `--resume` | Resume the most recent incomplete run with the same settings and scene. If there is no compatible run, explains what differs |
+| `--workers N` | Number of parallel processes. Default: performance cores on Apple silicon, half the CPUs elsewhere |
+| `--results-dir DIR` | Where runs are created (default: the `Results` folder next to the `.blend` file) |
 
-È obbligatorio indicare **esattamente uno** tra `--new` e `--resume`: la scelta tra ricominciare e riprendere è sempre esplicita. Con `--new`, se esiste già una run incompleta compatibile, viene segnalato (*"use --resume to continue it instead"*), ma si avvia comunque una nuova run.
+**Exactly one** of `--new` and `--resume` is required, so restarting or resuming is always an explicit choice. With `--new`, if a compatible incomplete run already exists, you are told (*"use --resume to continue it instead"*), but a new run is started anyway.
 
-Per vedere l'aiuto completo:
+To see the full help:
 
 ```bash
-blender -b scena.blend --python "<cartella addon>/run_headless.py" -- --help
+blender -b scene.blend --python "<addon folder>/run_headless.py" -- --help
 ```
 
-### Dove si trovano `blender` e `run_headless.py`
+### Where to find `blender` and `run_headless.py`
 
-`<cartella addon>` è la cartella in cui Blender ha installato l'addon. In alternativa puoi usare la cartella `Gaze Dataset Creator` di questo repository: lo script usa sempre il codice che si trova accanto a lui. L'addon deve comunque essere installato e abilitato, perché serve a leggere le impostazioni del pannello dal `.blend`.
+`<addon folder>` is the folder where Blender installed the addon. You can also use the `Gaze Dataset Creator` folder of this repository: the script always uses the code next to it. The addon must still be installed and enabled, because it is needed to read the panel settings from the `.blend` file.
 
-| Sistema | Eseguibile di Blender | Cartella dell'addon installato |
+| System | Blender executable | Installed addon folder |
 |---|---|---|
 | macOS | `/Applications/Blender.app/Contents/MacOS/Blender` | `~/Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator` |
 | Windows | `C:\Program Files\Blender Foundation\Blender 5.1\blender.exe` | `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator` |
-| Linux | `blender` nella cartella in cui hai estratto l'archivio | `~/.config/blender/5.1/scripts/addons/Gaze Dataset Creator` |
+| Linux | `blender` in the folder where you extracted the archive | `~/.config/blender/5.1/scripts/addons/Gaze Dataset Creator` |
 
-### Esempi
+### Examples
 
 **macOS**
 
 ```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b ~/progetti/ada.blend --python-exit-code 1 --python ~/"Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 8
+/Applications/Blender.app/Contents/MacOS/Blender -b ~/projects/ada.blend --python-exit-code 1 --python ~/"Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 8
 ```
 
 **Windows** (PowerShell)
 
 ```powershell
-& "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" -b "D:\progetti\ada.blend" --python-exit-code 1 --python "$env:APPDATA\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator\run_headless.py" -- --new --workers 8
+& "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" -b "D:\projects\ada.blend" --python-exit-code 1 --python "$env:APPDATA\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator\run_headless.py" -- --new --workers 8
 ```
 
 **Linux**
 
 ```bash
-~/blender-5.1.1-linux-x64/blender -b ~/progetti/ada.blend --python-exit-code 1 --python ~/.config/blender/5.1/scripts/addons/"Gaze Dataset Creator"/run_headless.py -- --new --workers 32
+~/blender-5.1.1-linux-x64/blender -b ~/projects/ada.blend --python-exit-code 1 --python ~/.config/blender/5.1/scripts/addons/"Gaze Dataset Creator"/run_headless.py -- --new --workers 32
 ```
 
-Per **riprendere** una run interrotta si usa lo stesso comando con `--resume` al posto di `--new`. Il numero di worker può essere diverso da quello della sessione precedente.
+To **resume** an interrupted run, use the same command with `--resume` instead of `--new`. The number of workers may differ from the previous session.
 
-### Avanzamento, pausa e log
+### Progress, pausing and logs
 
-Durante la generazione il terminale mostra l'avanzamento:
+The terminal shows the progress of the generation:
 
 ```
 [Gaze Dataset Creator] 1800/1800 units to compute with 8 worker(s). Logs: .../Results/20261008-111112_a7130aed/logs
   412/1800 units (22.9%), elapsed 1m02s, ETA 3m29s
 ```
 
-- **Ctrl+C** mette in pausa: i worker finiscono l'unità in corso e si fermano. Un secondo Ctrl+C li termina subito. In entrambi i casi la run si riprende con `--resume`.
-- **Pausa senza terminale:** crea un file vuoto chiamato `STOP` nella cartella della run. I worker si fermano dopo l'unità in corso, proprio come con Ctrl+C. È il modo più semplice quando la generazione gira in background, e funziona su tutti i sistemi.
-- Ogni worker scrive il proprio log in `logs/worker_<n>.log`, nella cartella della run. Se un worker si blocca per un errore, il terminale mostra le ultime righe del suo log.
+- **Ctrl+C** pauses the run: the workers finish the unit in progress and stop. A second Ctrl+C kills them immediately. Either way, resume the run with `--resume`.
+- **Pausing without the terminal:** create an empty file named `STOP` in the run folder. The workers stop after the unit in progress, exactly as with Ctrl+C. This is the easiest way when the generation runs in the background, and it works on every system.
+- Each worker writes its own log to `logs/worker_<n>.log` in the run folder. If a worker stops because of an error, the terminal shows the last lines of its log.
 
-**Codici di uscita**:
+**Exit codes:**
 
-| Codice | Significato |
+| Code | Meaning |
 |---|---|
-| `0` | Run completata: il CSV finale è pronto |
-| `1` | Errore dello script (con `--python-exit-code 1`), per esempio scena non valida |
-| `2` | Argomenti non validi, oppure `--resume` senza una run compatibile da riprendere |
-| `3` | Run interrotta (pausa, worker terminati o in errore): si riprende con `--resume` |
+| `0` | Run complete: the final CSV is ready |
+| `1` | Script error (with `--python-exit-code 1`), e.g. invalid scene |
+| `2` | Invalid arguments, or `--resume` with no compatible run to resume |
+| `3` | Run interrupted (paused, workers killed or failed): resume it with `--resume` |
 
-### Run lunghe su un server
+### Long runs on a server
 
-Per non legare la generazione alla sessione SSH, lanciala dentro `tmux` (o `screen`), oppure con `nohup` redirigendo l'output su un file:
-
-```bash
-nohup blender -b ada.blend --python-exit-code 1 --python ~/.config/blender/5.1/scripts/addons/"Gaze Dataset Creator"/run_headless.py -- --new --workers 32 > generazione.log 2>&1 &
-tail -f generazione.log
-```
-
-L'avanzamento viene scritto nel log riga per riga. Per mettere in pausa una generazione lanciata con `nohup`:
-- `kill -INT <pid>`, equivalente a Ctrl+C;
-- oppure crea il file `STOP` nella cartella della run.
-
-### Installazione su un server senza interfaccia
-
-Su un server o una VM Linux non serve un desktop: basta estrarre l'archivio di Blender per Linux. L'eseguibile richiede comunque alcune librerie grafiche di sistema anche in modalità `-b` (per esempio `libGL`, `libX11`, `libXi`, `libXrender`, `libxkbcommon`, `libSM`), da installare con il gestore di pacchetti della distribuzione.
-
-Addon ed estensione si installano da riga di comando:
+To keep the generation running when the SSH session ends, start it inside `tmux` (or `screen`), or with `nohup` and the output redirected to a file:
 
 ```bash
-# Gaze Dataset Creator (zip creato come in "Installazione")
-blender -b --python-expr "import bpy; bpy.ops.preferences.addon_install(filepath='/percorso/gaze_dataset_creator.zip', enable_on_install=True); bpy.ops.wm.save_userpref()"
-
-# character_dna (estensione, solo per i MetaHuman)
-blender -c extension install-file -r user_default -e /percorso/character_dna.zip
+nohup blender -b ada.blend --python-exit-code 1 --python ~/.config/blender/5.1/scripts/addons/"Gaze Dataset Creator"/run_headless.py -- --new --workers 32 > generation.log 2>&1 &
+tail -f generation.log
 ```
 
-Per verificare che l'addon sia attivo:
+Progress is written to the log line by line. To pause a generation started with `nohup`:
+- `kill -INT <pid>`, equivalent to Ctrl+C;
+- or create the `STOP` file in the run folder.
+
+### Installing on a server without a user interface
+
+A Linux server or VM does not need a desktop: just extract the Blender archive for Linux. The executable still requires some system graphics libraries even in `-b` mode (for example `libGL`, `libX11`, `libXi`, `libXrender`, `libxkbcommon`, `libSM`); install them with your distribution's package manager.
+
+The addon and the extension can be installed from the command line:
+
+```bash
+# Gaze Dataset Creator (zip created as in "Installation")
+blender -b --python-expr "import bpy; bpy.ops.preferences.addon_install(filepath='/path/to/gaze_dataset_creator.zip', enable_on_install=True); bpy.ops.wm.save_userpref()"
+
+# character_dna (extension, MetaHuman only)
+blender -c extension install-file -r user_default -e /path/to/character_dna.zip
+```
+
+To check that the addon is enabled:
 
 ```bash
 blender -b --python-expr "import addon_utils; print(addon_utils.check('Gaze Dataset Creator'))"
 ```
 
-Deve stampare `(True, True)`.
+It must print `(True, True)`.
 
-> ⚠️ **Spostare una scena MetaHuman su un'altra macchina richiede attenzione.** Il rig instance di `character_dna` contiene i percorsi **assoluti** dei file `head.dna` e `body.dna`, e il `.blend` collega la libreria `face_board.blend` dalla cartella dell'estensione con un percorso assoluto. *File → External Data → Pack Resources* **non** include questi file. Sulla macchina di destinazione vanno copiati i `.dna` e i percorsi vanno aggiornati. Questo scenario non è ancora stato verificato: vedi [Limitazioni note](#limitazioni-note).
+> ⚠️ **Moving a MetaHuman scene to another machine needs care.** The `character_dna` rig instance stores the **absolute** paths of the `head.dna` and `body.dna` files, and the `.blend` file links the `face_board.blend` library from the extension folder with an absolute path. *File → External Data → Pack Resources* does **not** include these files. On the target machine the `.dna` files must be copied and the paths updated. This scenario has not been verified yet: see [Known limitations](#known-limitations).
 
 ## Output
 
-Ogni generazione crea una cartella propria in `Results/`, accanto al `.blend` (o in `--results-dir`):
+Each generation creates its own folder in `Results/`, next to the `.blend` file (or in `--results-dir`):
 
 ```
 Results/
-  20261008-111112_a7130aed/        <data-ora>_<impronta di impostazioni e scena>
-    dataset_gaze.csv               il dataset (presente quando la run è completa)
-    manifest.json                  impostazioni, seed, descrizione della scena, sessioni
-    scene.blend                    copia della scena usata dai worker
-    logs/worker_<n>.log            log dei worker
-    PNG/                           render (solo con Render attivo)
-    units/                         unità di lavoro completate (rimosse a run completata)
+  20261008-111112_a7130aed/        <date-time>_<fingerprint of settings and scene>
+    dataset_gaze.csv               the dataset (present once the run is complete)
+    manifest.json                  settings, seed, scene description, sessions
+    scene.blend                    copy of the scene loaded by the workers
+    logs/worker_<n>.log            worker logs
+    PNG/                           renders (only when Render is enabled)
+    units/                         completed work units (removed when the run completes)
 ```
 
-I render si chiamano `cam<c>_head<h>.png` (pre-pose) oppure `cam<c>_head<h>_pose<i>.png`.
+Renders are named `cam<c>_head<h>.png` (pre-pose) or `cam<c>_head<h>_pose<i>.png`.
 
-### Colonne del CSV
+### CSV columns
 
-Il separatore è `;` e ogni riga è una combinazione *camera × posa della testa × direzione dello sguardo*. Le righe sono ordinate per camera, poi per posa della testa, poi per direzione dello sguardo.
+The separator is `;`, and each row is one *camera × head pose × gaze direction* combination. Rows are ordered by camera, then head pose, then gaze direction.
 
-| Colonne | Contenuto |
+| Columns | Content |
 |---|---|
-| `gaze_x`, `gaze_y`, `gaze_z` | Direzione dello sguardo (vettore unitario, media dei due occhi) nello spazio della camera. Convenzione di Blender: X a destra, Y in alto, la camera guarda verso −Z |
-| `head_tvec_x/y/z` | Posizione dell'osso della testa nello spazio della camera (unità di Blender, cioè metri) |
-| `width`, `height` | Risoluzione dell'immagine in pixel |
-| `fx`, `fy`, `cx`, `cy` | Parametri intrinseci della camera in pixel |
-| `head_mat_1` … `head_mat_9` | Rotazione della testa nello spazio della camera: matrice 3×3 per colonne (colonna 1, poi 2, poi 3) |
-| `<indice>_x`, `<indice>_y` | Coordinate in pixel di ogni landmark, origine in alto a sinistra. `<indice>` è l'indice MediaPipe Face Mesh; 468–477 sono i punti delle iridi |
+| `gaze_x`, `gaze_y`, `gaze_z` | Gaze direction (unit vector, average of both eyes) in camera space. Blender convention: X right, Y up, the camera looks along −Z |
+| `head_tvec_x/y/z` | Position of the head bone in camera space (Blender units, i.e. metres) |
+| `width`, `height` | Image resolution in pixels |
+| `fx`, `fy`, `cx`, `cy` | Camera intrinsics in pixels |
+| `head_mat_1` … `head_mat_9` | Head rotation in camera space: 3×3 matrix by columns (column 1, then 2, then 3) |
+| `<index>_x`, `<index>_y` | Pixel coordinates of each landmark, origin at the top left. `<index>` is the MediaPipe Face Mesh index; 468–477 are the iris points |
 
-Impostando `USE_MAT_REPRESENTATION = False` in `runAnalysis.py`, la rotazione della testa viene scritta come quaternione (`head_qw`, `head_qx`, `head_qy`, `head_qz`) invece che come matrice.
+Setting `USE_MAT_REPRESENTATION = False` in `runAnalysis.py` writes the head rotation as a quaternion (`head_qw`, `head_qx`, `head_qy`, `head_qz`) instead of a matrix.
 
-### Riproducibilità
+### Reproducibility
 
-Il seed di ogni run viene estratto a caso e salvato in `manifest.json`. Con le stesse impostazioni, la stessa scena e lo stesso seed, il CSV è identico byte per byte, indipendentemente dal numero di worker e dalle interruzioni. Con la randomizzazione a 0 il risultato non dipende dal seed.
+The seed of each run is drawn at random and saved in `manifest.json`. With the same settings, scene and seed, the CSV is identical byte for byte, regardless of the number of workers and of interruptions. With randomization set to 0, the result does not depend on the seed.
 
-## Prestazioni
+## Performance
 
-Misurate su un MacBook Pro M4 Pro (8 core performance + 4 efficiency), con il MetaHuman Ada, 25 camere e 1000 unità di lavoro (300.000 righe). Il tempo comprende l'avvio dei processi e la scrittura del CSV finale.
+Measured on a MacBook Pro M4 Pro (8 performance + 4 efficiency cores), with the Ada MetaHuman, 25 cameras and 1000 work units (300,000 rows). Times include starting the processes and writing the final CSV.
 
-| Worker | 1 | 2 | 4 | 8 | 10 | 12 |
+| Workers | 1 | 2 | 4 | 8 | 10 | 12 |
 |---|---|---|---|---|---|---|
-| Tempo | 327 s | 176 s | 92 s | 62 s | 55 s | 52 s |
-| Accelerazione | 1× | 1,9× | 3,6× | 5,3× | 5,9× | 6,3× |
+| Time | 327 s | 176 s | 92 s | 62 s | 55 s | 52 s |
+| Speed-up | 1× | 1.9× | 3.6× | 5.3× | 5.9× | 6.3× |
 
-Ogni worker occupa circa 450 MB di RAM. Calcolare una posa costa molto più che proiettarla, quindi il tempo dipende soprattutto dal numero di pose (teste × sguardi) e poco dal numero di camere.
+Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than projecting it, so the time depends mostly on the number of poses (head poses × gaze directions) and little on the number of cameras.
 
-## Script di utilità
+## Utility scripts
 
-- **`utility_scripts/visualize_dataset.py`**: verifica visiva del dataset fuori da Blender (`pip install matplotlib pandas Pillow`). Per ogni riga disegna i landmark e la freccia dello sguardo, opzionalmente sopra i render PNG, e crea un collage riassuntivo. I percorsi (`CSV_PATH`, `OUTPUT_DIR`, `PNG_DIR`) si impostano in cima al file. Si lancia con `python visualize_dataset.py`.
-- **`utility_scripts/landmark_metahuman`**, **`vertexGroups.txt`**: elenchi di indici di vertici e landmark usati per costruire `config.py`.
-- **`utility_scripts/checkCentri.py`**, **`head_rotation.py`**, **`printer.py`**: piccoli script da eseguire nell'editor di testo di Blender per controllare vertex group e rotazioni della testa.
+- **`utility_scripts/visualize_dataset.py`**: visual check of the dataset outside Blender (`pip install matplotlib pandas Pillow`). For each row it draws the landmarks and the gaze arrow, optionally over the PNG renders, and saves a summary collage. Set the paths (`CSV_PATH`, `OUTPUT_DIR`, `PNG_DIR`) at the top of the file, then run `python visualize_dataset.py`.
+- **`utility_scripts/landmark_metahuman`**, **`vertexGroups.txt`**: lists of vertex and landmark indices used to build `config.py`.
+- **`utility_scripts/checkCentri.py`**, **`head_rotation.py`**, **`printer.py`**: small scripts to run from Blender's Text Editor to check vertex groups and head rotations.
 
-## Limitazioni note
+## Known limitations
 
-- **Spostare una scena MetaHuman su un'altra macchina** (per esempio una VM Linux): i percorsi assoluti dei file `.dna` e della libreria `face_board.blend` devono essere validi sulla macchina di destinazione. Non è ancora stato verificato.
-- **Rendering**: usa EEVEE, che richiede un contesto grafico (GPU). Su un server senza interfaccia conviene generare solo il CSV.
-- La modalità headless e la generazione parallela sono state verificate su macOS. Windows e Linux sono supportati dal codice ma non ancora verificati sul campo; in particolare Ctrl+C su Windows non è stato provato, mentre il file `STOP` funziona su tutti i sistemi.
-- Una run iniziata con una versione dell'addon **non si può riprendere con una versione diversa**: è una scelta voluta, per non mescolare nello stesso dataset dati prodotti da codice diverso.
+- **Moving a MetaHuman scene to another machine** (for example a Linux VM): the absolute paths of the `.dna` files and of the `face_board.blend` library must be valid on the target machine. Not verified yet.
+- **Rendering** uses EEVEE, which needs a graphics context (GPU). On a server without a user interface, generate the CSV only.
+- Headless mode and parallel generation have been verified on macOS. Windows and Linux are supported by the code but not yet tested in practice; in particular, Ctrl+C on Windows has not been tried, while the `STOP` file works on every system.
+- A run started with one version of the addon **cannot be resumed with a different version**. This is intentional, so that one dataset never mixes data produced by different code.
