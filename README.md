@@ -433,7 +433,7 @@ The separator is `;`, and each row is one *camera × head pose × gaze direction
 | `gaze_x`, `gaze_y`, `gaze_z` | Gaze direction (unit vector, average of both eyes) in camera space. Blender convention: X right, Y up, the camera looks along −Z |
 | `head_tvec_x/y/z` | Position of the head bone in camera space (Blender units, i.e. metres) |
 | `width`, `height` | Image resolution in pixels |
-| `fx`, `fy`, `cx`, `cy` | Camera intrinsics in pixels |
+| `fx`, `fy`, `cx`, `cy` | Camera intrinsics in pixels. Before version 4.1.1 they were wrong at resolution percentages other than 100% and for portrait images with the AUTO sensor fit |
 | `head_mat_1` … `head_mat_9` | Head rotation in camera space: 3×3 matrix by columns (column 1, then 2, then 3) |
 | `<index>_x`, `<index>_y` | Pixel coordinates of each landmark, origin at the top left. `<index>` is the MediaPipe Face Mesh index; 468–477 are the iris points |
 
@@ -468,3 +468,9 @@ Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than pro
 - **Rendering** uses EEVEE, which needs a graphics context (GPU). On a server without a user interface, generate the CSV only.
 - Headless mode and parallel generation have been verified on macOS and on an x86 Linux VM (Ubuntu). Windows is supported by the code but has not been tested in practice for parallel and headless generation; in particular, Ctrl+C on Windows has not been tried, while the `STOP` file works on every system.
 - A run started with one version of the addon **cannot be resumed with a different version**. This is intentional, so that one dataset never mixes data produced by different code.
+
+## Versions
+
+- **4.1.1**: camera intrinsics (`fx`, `fy`, `cx`, `cy`) fixed. The resolution percentage was applied twice, and the AUTO sensor fit was treated as horizontal, so they were wrong at percentages other than 100% and for portrait images. Landmarks, gaze and head pose were never affected, nor were 1920×1080 scenes at 100%.
+- **4.1.0**: the `blender -c gaze_dataset` command for headless generation.
+- **4.0.0**: multi-view generation (each pose evaluated once and projected onto every camera), parallel background workers, run folders with pause and resume, headless generation, Linux server support.
