@@ -2,7 +2,7 @@
 
 A Blender addon that generates **synthetic datasets for gaze estimation**.
 
-A 3D character (MetaHuman or MB-Lab) is posed with different head rotations and gaze directions and observed from multiple cameras. For every combination, the addon writes to a CSV file:
+A MetaHuman character is posed with different head rotations and gaze directions and observed from multiple cameras. For every combination, the addon writes to a CSV file:
 
 - the gaze direction in camera space;
 - the head pose (rotation and translation) relative to the camera;
@@ -66,7 +66,8 @@ In the panel's **Mesh** field, enter:
 | Character | *Mesh* field | Objects expected in the scene |
 |---|---|---|
 | **MetaHuman** | `<name>_head_lod0_mesh`, e.g. `Ada_head_lod0_mesh` | meshes `<name>_head_lod0_mesh`, `<name>_eyeLeft_lod0_mesh`, `<name>_eyeRight_lod0_mesh`; armatures `<name>_face_gui` (with the `CTRL_C_eye` bone) and `<name>_body_rig` (with the `head` bone) |
-| **MB-Lab** | `mb_male` or `mb_female` | mesh `mb_male`/`mb_female` and armature `<name>_rig` (bones `eyes` and `head`) |
+
+MB-Lab characters (`mb_male`, `mb_female`) are still in the code but obsolete: they are no longer maintained or verified.
 
 To add a new character type, add a `case` to every `load*` function in `config.py` and the vertex group creation in `setup.py` (`setupCharacter`).
 
@@ -426,18 +427,52 @@ Renders are named `cam<c>_head<h>.png` (pre-pose) or `cam<c>_head<h>_pose<i>.png
 
 ### CSV columns
 
-The separator is `;`, and each row is one *camera × head pose × gaze direction* combination. Rows are ordered by camera, then head pose, then gaze direction.
+The separator is `;`, and each row is one *camera position × head pose × gaze sample* combination. There are no index columns: which camera, head pose and gaze sample a row comes from follows from its position (see [Row order](#row-order)).
 
 | Columns | Content |
 |---|---|
-| `gaze_x`, `gaze_y`, `gaze_z` | Gaze direction (unit vector, average of both eyes) in camera space. Blender convention: X right, Y up, the camera looks along −Z |
-| `head_tvec_x/y/z` | Position of the head bone in camera space (Blender units, i.e. metres) |
-| `width`, `height` | Image resolution in pixels |
+| `gaze_x`, `gaze_y`, `gaze_z` | Gaze direction in camera space, unit vector |
+| `head_tvec_x/y/z` | Position of the origin of the head bone in camera space, in metres |
+| `width`, `height` | Size of the rendered image in pixels, written with one decimal (`1920.0`) |
 | `fx`, `fy`, `cx`, `cy` | Camera intrinsics in pixels. Before version 4.1.1 they were wrong at resolution percentages other than 100% and for portrait images with the AUTO sensor fit |
-| `head_mat_1` … `head_mat_9` | Head rotation in camera space: 3×3 matrix by columns (column 1, then 2, then 3) |
-| `<index>_x`, `<index>_y` | Pixel coordinates of each landmark, origin at the top left. `<index>` is the MediaPipe Face Mesh index; 468–477 are the iris points |
+| `head_mat_1` … `head_mat_9` | Rotation of the head bone in camera space: 3×3 matrix by columns |
+| `<index>_x`, `<index>_y` | Pixel coordinates of each landmark. `<index>` is the MediaPipe Face Mesh index |
 
-Setting `USE_MAT_REPRESENTATION = False` in `runAnalysis.py` writes the head rotation as a quaternion (`head_qw`, `head_qx`, `head_qy`, `head_qz`) instead of a matrix.
+Setting `USE_MAT_REPRESENTATION = False` in `runAnalysis.py` writes the head rotation as a quaternion (`head_qw`, `head_qx`, `head_qy`, `head_qz`, with `head_qw` ≥ 0) instead of a matrix.
+
+Every statement in this section and the next ones was checked numerically on the Ada MetaHuman, against a generated CSV and its `manifest.json`.
+
+### Geometry conventions
+
+- **Landmarks.** Pixel coordinates in the rendered image, origin at the **top-left corner**, x to the right and y **downwards**, 3 decimals. The columns hold 59 face landmarks, then the iris landmarks of the character's **right** eye (468 is the centre, 469–472 the contour), then those of the **left** eye (473 is the centre, 474–477 the contour). Within each iris block the columns are not in numeric order (`468, 471, 472, 469, 470` and `473, 476, 477, 474, 475`): read them by name. Every landmark is projected, including those hidden by the face in side views: there is no visibility flag.
+- **Camera space.** `head_mat`, `head_tvec` and `gaze` use Blender's camera frame: x to the right, y **up**, z pointing **backwards**, so the camera looks along −z and points in front of it have negative z. To convert to the OpenCV convention (y down, z forward), multiply by `D = diag(1, −1, −1)`: `R_cv = D·R`, `t_cv = D·t`, `gaze_cv = D·gaze`. In OpenCV camera coordinates the pinhole model `u = fx·X/Z + cx`, `v = fy·Y/Z + cy` gives the landmark pixels (within 0.0005 px, the rounding of the CSV). The intrinsics assume square pixels and no lens shift, as in the scenes prepared by **Setup Camera**. One camera is moved over all positions, so they are the same in every row of a run.
+- **`head_mat`** is the rotation of the head bone's local axes, a pure rotation, written column by column: `head_mat_1..3` is the first column, `4..6` the second, `7..9` the third. A frontal face does not give the identity: with a MetaHuman looking straight into the camera, `head_mat` is, by rows, `R0 = [[0, 0, −1], [1, 0, 0], [0, −1, 0]]`. `R · R0ᵀ` is the head rotation relative to a face looking into the camera: from the frontal camera it is exactly the yaw and pitch set in the panel; from cameras placed both above (or below) and to the side it also contains a small apparent roll, up to 1.7° with the default sphere.
+- **`head_tvec`** is the origin of the head bone, at the top of the neck: on Ada about 6 cm below and 9 cm behind the point between the eyes.
+- **`gaze`.** For each eye, the unit vector from the centre of the eyeball (the centroid of all the vertices of the eye mesh, within 3 mm of the eye's rotation pivot) to the iris centre (landmark 468 for the right eye, 473 for the left); then the mean of the two eyes, normalised.
+
+### Head poses and gaze samples
+
+- **Head poses** form a grid of *Yaw steps × Pitch steps*, from −range/2 to +range/2 on each axis, numbered yaw first: `head_idx = yaw_step · pitch_steps + pitch_step`. Yaw turns the head (positive: towards the character's left), pitch nods it (positive: chin up), both from the head bone's rest pose, which looks straight ahead. Pitch is applied in the head's own frame, so the head never rolls. Before version 4.2.0 the axes were wrong: see [Versions](#versions).
+- **Gaze samples** are positions of the MetaHuman eye controller `CTRL_C_eye`, whose range is −1 to 1 on both axes: *columns* along x, *rows* along y, numbered row by row: `sample = row · columns + column`. Positive x makes the eyes look towards the character's left, positive y upwards. These are controller units, not degrees: RigLogic maps them to eye rotations non-linearly. On Ada, x = ±1 turns the gaze by about 40°, y = +1 by 30° upwards and y = −1 by 40° downwards; at (0, 0) the gaze points about 2.4° below the head's forward direction. The actual directions are in the `gaze_*` columns.
+- **Randomization** (*Head rand.*, *Gaze rand.*) multiplies each grid value by `1 + U(−r, r)`, so values at 0 are never varied. Gaze values pushed beyond ±1 are clamped by RigLogic: with *Gaze rand.* 0.2 about 0.3% of the samples are duplicates.
+
+### Row order
+
+Rows are ordered by camera position, then head pose, then gaze sample. With `n_heads` and `S = gaze_rows × samples_per_unit` (gaze samples per head pose), both from `manifest.json`, the row `r` (counting from 0, header excluded) comes from:
+
+```
+camera   = r // (n_heads * S)
+head_idx = (r // S) % n_heads
+sample   = r % S
+```
+
+- Camera `c` is the `c`-th vertex, in index order, of the `PosizioniCamera` group of `SferaCamere`. Its 4×4 world matrix (by rows) is `manifest.json → scene.camera_matrices[c]`. With the default sphere, camera 9 (vertex 265, the one used by **Fixed camera**) faces the character.
+- Rows with the same `head_idx` and `sample` are **the same posed face** seen from different camera positions: the randomness never depends on the camera.
+- Renders are `PNG/cam<c>_head<h>_pose<i>.png`, where `<i>` is `sample`: the image of row `(c · n_heads + h) · S + i`. With **Pre-pose Rendering**, `PNG/cam<c>_head<h>.png`, one per camera and head pose, taken after posing the head and before posing the eyes, which are still where the previous sample left them.
+
+### Publishing a dataset
+
+Publish each CSV together with its **`manifest.json`**. The CSV alone does not say where the cameras were, which settings and seed produced it, or with which addon version: the manifest holds the settings, the seed, the counts used in [Row order](#row-order), the world matrix of every camera position and the scene description.
 
 ### Reproducibility
 
