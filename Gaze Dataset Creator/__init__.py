@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (4, 1, 1),
+    "version": (4, 2, 0),
     "blender": (5, 1, 1),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -142,7 +142,7 @@ class CSProperties(bpy.types.PropertyGroup):
 
     yaw: bpy.props.FloatProperty(
         name="Yaw Range",
-        description="Sets the yaw range",
+        description="Range of the head turn (left-right), in degrees. Positive yaw turns the head towards the character's left",
         default=80.0,
         min=0.0,
         max=180.0
@@ -150,7 +150,7 @@ class CSProperties(bpy.types.PropertyGroup):
 
     pitch: bpy.props.FloatProperty(
         name="Pitch Range",
-        description="Sets the pitch range",
+        description="Range of the head nod (up-down), in degrees. Positive pitch raises the chin",
         default=80.0,
         min=0.0,
         max=180.0

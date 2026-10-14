@@ -767,6 +767,26 @@ def build_header(ctx):
     return headers
 
 
+def _set_head_rotation(ctx, yaw, pitch, roll):
+    """
+    Rotates the head bone by yaw and pitch (degrees) from its rest pose. Positive yaw turns the
+    head to the character's left, positive pitch raises the chin.
+
+    The MetaHuman head bone's local axes are X vertical (along the neck), Y along the viewing
+    direction and Z ear to ear, pointing to the character's right: yaw is a rotation about X,
+    pitch about Z. Mode 'ZYX' applies pitch first and then yaw about the vertical axis, so the
+    head turns and nods with no roll at any combination. Until addon 4.2.0 yaw was applied
+    about Y (a roll) and pitch about X (a turn), and the head never nodded.
+    """
+    head = ctx.head_controller
+    if ctx.config.character_name.endswith("_head_lod0_mesh"):
+        head.rotation_mode = 'ZYX'
+        head.rotation_euler = (radians(yaw), radians(roll), radians(pitch))
+    else:  # MB-Lab (obsolete): mapping left as it was, not verified
+        head.rotation_mode = 'XYZ'
+        head.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
+
+
 def _render(ctx, cam_idx, filename):
     _move_camera(ctx, cam_idx)
     ctx.scene.render.filepath = os.path.join(ctx.png_dir, filename)
@@ -780,9 +800,7 @@ def process_unit(ctx, head_idx, gaze_row):
     Returns one list of CSV rows per camera, in camera order.
     """
     config = ctx.config
-    yaw, pitch, roll = ctx.head_positions[head_idx]
-    ctx.head_controller.rotation_mode = 'XYZ'
-    ctx.head_controller.rotation_euler = (radians(pitch), radians(yaw), radians(roll))
+    _set_head_rotation(ctx, *ctx.head_positions[head_idx])
     # No update here: let the update in _evaluate_pose cover both head and eyes
 
     # One render per camera per head pose, before posing the eyes

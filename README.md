@@ -92,7 +92,7 @@ The scene must have an **active camera**. If it has none, generation stops with 
 | **Gaze columns / rows** | Grid of gaze directions: *columns* × *rows* positions of the eye controller for each head pose (default 24 × 18 = 432) |
 | **Uniform Gaze Sampling** | Instead of the grid, *columns* × *rows* directions drawn uniformly at random |
 | **Gaze rand. (Grid)** | Random variation of the grid positions (a fraction, 0 = none) |
-| **Yaw / Pitch Range** | Range of the head rotations, in degrees (default 80°, i.e. from −40° to +40°) |
+| **Yaw / Pitch Range** | Range of the head rotations, in degrees (default 80°, i.e. from −40° to +40°). **Yaw** turns the head left and right (positive: towards the character's left), **Pitch** nods it (positive: chin up). There is no roll |
 | **Yaw / Pitch steps** | Number of rotations per axis (default 10 × 10 = 100 head poses) |
 | **Head rand.** | Random variation of the head rotations (a fraction) |
 | **Fixed camera** | Use a single camera instead of the 25 positions on the sphere |
@@ -471,6 +471,7 @@ Each worker uses about 450 MB of RAM. Evaluating a pose costs much more than pro
 
 ## Versions
 
+- **4.2.0**: head rotation axes fixed for MetaHuman characters. *Yaw* used to tilt the head towards the shoulders (a roll) and *Pitch* turned it left and right, so the head never nodded. Now *Yaw* turns the head, *Pitch* nods it, and there is no roll. MetaHuman datasets generated with earlier versions contain turned and tilted heads, but no nodding.
 - **4.1.1**: camera intrinsics (`fx`, `fy`, `cx`, `cy`) fixed. The resolution percentage was applied twice, and the AUTO sensor fit was treated as horizontal, so they were wrong at percentages other than 100% and for portrait images. Landmarks, gaze and head pose were never affected, nor were 1920×1080 scenes at 100%.
 - **4.1.0**: the `blender -c gaze_dataset` command for headless generation.
 - **4.0.0**: multi-view generation (each pose evaluated once and projected onto every camera), parallel background workers, run folders with pause and resume, headless generation, Linux server support.
