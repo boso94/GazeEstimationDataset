@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Generates the gaze dataset for every character folder in a directory, one character
-# at a time, with headless Blender (run_headless.py). Each character folder must contain
+# at a time, with headless Blender (blender -c gaze_dataset). Each character folder must contain
 # exactly one .blend file (saved with the Gaze Dataset Creator panel settings) and, for
 # MetaHumans, its DNA files.
 #
@@ -15,15 +15,14 @@
 #
 # Ctrl+C: the character in progress is paused and the batch stops.
 #
-# Written for macOS (zsh is the default shell). On Linux, install zsh and set BLENDER
-# and SCRIPT, e.g.:
-#   BLENDER=/home/gaze/blender-5.1.1-linux-x64/blender \
-#   SCRIPT="/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" \
-#   zsh generate_all.sh /home/gaze/manichini
+# The Gaze Dataset Creator addon must be installed and enabled in Blender (it provides
+# the gaze_dataset command).
+#
+# Written for macOS (zsh is the default shell). On Linux, install zsh and set BLENDER, e.g.:
+#   BLENDER=/home/gaze/blender-5.1.1-linux-x64/blender zsh generate_all.sh /home/gaze/manichini
 
 # --- Settings (can be overridden with environment variables) -----------------
 BLENDER=${BLENDER:-"/Applications/Blender.app/Contents/MacOS/Blender"}
-SCRIPT=${SCRIPT:-"$HOME/Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator/run_headless.py"}
 WORKERS=${WORKERS:-8}
 COMPRESS=${COMPRESS:-1}        # 1: gzip the final CSV (~0.5 GB instead of ~1.4 GB per MetaHuman)
 MIN_FREE_GB=${MIN_FREE_GB:-4}  # do not start a character with less free disk space than this
@@ -34,9 +33,7 @@ RESULTS=$2
 if [[ -z $CHARACTERS || ! -d $CHARACTERS ]]; then
   echo "Usage: zsh generate_all.sh <characters folder> [results folder]"; exit 2
 fi
-for f in "$BLENDER" "$SCRIPT"; do
-  [[ -e $f ]] || { echo "Not found: $f (set BLENDER / SCRIPT)"; exit 2; }
-done
+[[ -e $BLENDER ]] || { echo "Not found: $BLENDER (set BLENDER)"; exit 2; }
 
 stop=0
 trap 'stop=1' INT
@@ -77,11 +74,11 @@ for dir in "$CHARACTERS"/*(/); do
   incomplete=( "$out"/*/manifest.json(N) )
   mode=--new
   (( ${#incomplete} )) && mode=--resume
-  "$BLENDER" -b "${blends[1]}" --python-exit-code 1 --python "$SCRIPT" -- $mode --workers $WORKERS --results-dir "$out"
+  "$BLENDER" -c gaze_dataset "${blends[1]}" $mode --workers $WORKERS --results-dir "$out"
   rc=$?
   if (( rc == 2 && ! stop )) && [[ $mode == --resume ]]; then
     echo "No compatible run to resume (settings changed?): starting a new one."
-    "$BLENDER" -b "${blends[1]}" --python-exit-code 1 --python "$SCRIPT" -- --new --workers $WORKERS --results-dir "$out"
+    "$BLENDER" -c gaze_dataset "${blends[1]}" --new --workers $WORKERS --results-dir "$out"
     rc=$?
   fi
 
@@ -99,4 +96,4 @@ done
 
 echo "\n===================== Summary ====================="
 print -l $summary
-(( stop )) && echo "Stopped by Ctrl+C: run the script again to continue."
+if (( stop )); then echo "Stopped by Ctrl+C: run the script again to continue."; fi

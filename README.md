@@ -36,7 +36,8 @@ Gaze Dataset Creator/      the addon (the folder to install in Blender)
   runstore.py              run folder: manifest, work units, final CSV
   orchestrator.py          starts and monitors the worker processes
   worker.py                worker process (background Blender)
-  run_headless.py          generation from the terminal
+  gaze_headless.py         generation from the terminal (the `blender -c gaze_dataset` command)
+  run_headless.py          the same, running the code next to it (development)
   intrinsic_matrix.py      camera intrinsics
 utility_scripts/           helper scripts (visual check of the dataset, landmark indices)
 ```
@@ -127,17 +128,16 @@ When **Render** is enabled, a single worker is always used. If the selected work
 Generation can run without the user interface, for example on a server with many cores. It uses the settings **saved in the panel of the `.blend` file**: prepare and save the scene in Blender as usual, then run:
 
 ```bash
-blender -b scene.blend --python-exit-code 1 --python "<addon folder>/run_headless.py" -- --new --workers 8
+blender -c gaze_dataset scene.blend --new --workers 8
 ```
 
-- `-b` starts Blender in background mode, without the user interface.
-- `--python-exit-code 1` makes Blender exit with code 1 if the script raises an error; without it, Blender always exits with 0.
-- The arguments after `--` are passed to `run_headless.py`.
+`gaze_dataset` is a Blender command registered by the addon: it runs in background mode, without the user interface, and exits with the codes listed in [Progress, pausing and logs](#progress-pausing-and-logs). The addon must be **installed and enabled** in Blender's preferences, otherwise the command does not exist. The command runs the code of the installed addon; to run the code of this repository instead, see [Running the repository code (development)](#running-the-repository-code-development).
 
 ### Options
 
 | Option | Meaning |
 |---|---|
+| `scene.blend` | The `.blend` file to generate from (first argument) |
 | `--new` | Start a new run |
 | `--resume` | Resume the most recent incomplete run with the same settings and scene. If there is no compatible run, explains what differs |
 | `--workers N` | Number of parallel processes. Default: performance cores on Apple silicon, half the CPUs elsewhere |
@@ -146,44 +146,70 @@ blender -b scene.blend --python-exit-code 1 --python "<addon folder>/run_headles
 
 **Exactly one** of `--new` and `--resume` is required, so restarting or resuming is always an explicit choice. With `--new`, if a compatible incomplete run already exists, you are told (*"use --resume to continue it instead"*), but a new run is started anyway.
 
-To see the full help:
+To see the full help, or to check that the command is available (it must appear in the list):
 
 ```bash
-blender -b scene.blend --python "<addon folder>/run_headless.py" -- --help
+blender -c gaze_dataset --help
+blender -c help
 ```
 
-### Where to find `blender` and `run_headless.py`
+### A short `blender` command
 
-`<addon folder>` is the folder where Blender installed the addon. You can also use the `Gaze Dataset Creator` folder of this repository: the script always uses the code next to it. The addon must still be installed and enabled, because it is needed to read the panel settings from the `.blend` file.
+The commands in this README call Blender as `blender`. On macOS Blender is not on the `PATH`, so it is worth adding an alias to `~/.zshrc`:
 
-| System | Blender executable | Installed addon folder |
-|---|---|---|
-| macOS | `/Applications/Blender.app/Contents/MacOS/Blender` | `~/Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator` |
-| Windows | `C:\Program Files\Blender Foundation\Blender 5.1\blender.exe` | `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator` |
-| Linux | `blender` in the folder where you extracted the archive | `~/.config/blender/5.1/scripts/addons/Gaze Dataset Creator`, or `<Blender folder>/portable/scripts/addons/Gaze Dataset Creator` in portable mode (see [Setting up a Linux server](#setting-up-a-linux-server-or-vm)) |
+```bash
+alias blender="/Applications/Blender.app/Contents/MacOS/Blender"
+```
+
+then open a new terminal or run `source ~/.zshrc`. On Linux, add the same alias to `~/.bashrc`, pointing at the `blender` executable in the folder where you extracted Blender (see [Setting up a Linux server or VM](#setting-up-a-linux-server-or-vm)).
+
+An alias works only as the first word of a command typed in the terminal: with `nohup` (see [Long runs on a server](#long-runs-on-a-server)) or inside scripts, use the full path of the executable, or link it into a folder on the `PATH`, e.g. `ln -s /home/gaze/blender-5.1.1-linux-x64/blender ~/.local/bin/blender`.
+
+| System | Blender executable |
+|---|---|
+| macOS | `/Applications/Blender.app/Contents/MacOS/Blender` |
+| Windows | `C:\Program Files\Blender Foundation\Blender 5.1\blender.exe` |
+| Linux | `blender` in the folder where you extracted the archive |
 
 ### Examples
 
-**macOS**
+**macOS** (with the alias above)
 
 ```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b ~/projects/ada.blend --python-exit-code 1 --python ~/"Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 8
+blender -c gaze_dataset ~/projects/ada.blend --new --workers 8
+blender -c gaze_dataset ~/projects/ada.blend --resume
 ```
 
 **Windows** (PowerShell)
 
 ```powershell
-& "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" -b "D:\projects\ada.blend" --python-exit-code 1 --python "$env:APPDATA\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator\run_headless.py" -- --new --workers 8
+& "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" -c gaze_dataset "D:\projects\ada.blend" --new --workers 8
 ```
 
 **Linux** (portable installation in `/home/gaze`, as in [Setting up a Linux server](#setting-up-a-linux-server-or-vm))
 
 ```bash
 cd /home/gaze
-./blender-5.1.1-linux-x64/blender -b /home/gaze/scenes/Ada/ada.blend --python-exit-code 1 --python "/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 32
+./blender-5.1.1-linux-x64/blender -c gaze_dataset scenes/Ada/ada.blend --new --workers 32
 ```
 
 To **resume** an interrupted run, use the same command with `--resume` instead of `--new`. The number of workers may differ from the previous session.
+
+### Running the repository code (development)
+
+`blender -c gaze_dataset` runs the code of the **installed** addon. To run another copy, such as the `Gaze Dataset Creator` folder of this repository while developing, use the script next to that code. It takes the same options, after `--`:
+
+```bash
+blender -b scene.blend --python "Gaze Dataset Creator/run_headless.py" -- --new --workers 8
+```
+
+The addon must still be installed and enabled, because it is needed to read the panel settings from the `.blend` file. The installed addon is in:
+
+| System | Installed addon folder |
+|---|---|
+| macOS | `~/Library/Application Support/Blender/5.1/scripts/addons/Gaze Dataset Creator` |
+| Windows | `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\Gaze Dataset Creator` |
+| Linux | `~/.config/blender/5.1/scripts/addons/Gaze Dataset Creator`, or `<Blender folder>/portable/scripts/addons/Gaze Dataset Creator` in portable mode (see [Setting up a Linux server](#setting-up-a-linux-server-or-vm)) |
 
 ### Progress, pausing and logs
 
@@ -203,7 +229,7 @@ The terminal shows the progress of the generation:
 | Code | Meaning |
 |---|---|
 | `0` | Run complete: the final CSV is ready |
-| `1` | Script error (with `--python-exit-code 1`), e.g. invalid scene |
+| `1` | Error, e.g. invalid scene or missing DNA files |
 | `2` | Invalid arguments, or `--resume` with no compatible run to resume |
 | `3` | Run interrupted (paused, workers killed or failed): resume it with `--resume` |
 
@@ -213,7 +239,7 @@ To keep the generation running when the SSH session ends, start it inside `tmux`
 
 ```bash
 cd /home/gaze
-nohup ./blender-5.1.1-linux-x64/blender -b /home/gaze/scenes/Ada/ada.blend --python-exit-code 1 --python "/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 32 > generation.log 2>&1 &
+nohup ./blender-5.1.1-linux-x64/blender -c gaze_dataset scenes/Ada/ada.blend --new --workers 32 > generation.log 2>&1 &
 tail -f generation.log
 ```
 
@@ -245,7 +271,7 @@ caffeinate -i zsh utility_scripts/generate_all.sh "/path/to/characters"
 - A summary (completed / already done / paused / error) is printed at the end.
 - `caffeinate -i` keeps the Mac awake during the batch.
 
-Settings can be overridden with environment variables: `BLENDER`, `SCRIPT` (path of `run_headless.py`), `WORKERS` (default 8), `COMPRESS` (`0` to keep the plain CSV) and `MIN_FREE_GB`. The defaults are for macOS. On Linux, install `zsh` and set `BLENDER` and `SCRIPT`, as shown at the top of the script.
+The script uses the `blender -c gaze_dataset` command, so the addon must be installed and enabled. Settings can be overridden with environment variables: `BLENDER` (path of the Blender executable), `WORKERS` (default 8), `COMPRESS` (`0` to keep the plain CSV) and `MIN_FREE_GB`. The defaults are for macOS. On Linux, install `zsh` and set `BLENDER`, as shown at the top of the script.
 
 ### Setting up a Linux server or VM
 
@@ -323,9 +349,10 @@ Two different commands are needed because Gaze Dataset Creator is a classic add-
 
 ```bash
 ./blender-5.1.1-linux-x64/blender -b --python-expr "import addon_utils, bpy; print('GDC', addon_utils.check('Gaze Dataset Creator')); print('DNA', [m for m in bpy.context.preferences.addons.keys() if 'character_dna' in m]); print('ADDONS', bpy.utils.user_resource('SCRIPTS', path='addons'))"
+./blender-5.1.1-linux-x64/blender -c help
 ```
 
-Expected output:
+Expected output: the first command prints
 
 ```
 GDC (True, True)
@@ -333,12 +360,14 @@ DNA ['bl_ext.user_default.character_dna']
 ADDONS /home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons
 ```
 
+and the second lists `gaze_dataset` among the available commands.
+
 **4. Extract the scene and generate:**
 
 ```bash
 unzip ada.zip -d scenes
 nproc && free -m
-./blender-5.1.1-linux-x64/blender -b /home/gaze/scenes/Ada/ada.blend --python-exit-code 1 --python "/home/gaze/blender-5.1.1-linux-x64/portable/scripts/addons/Gaze Dataset Creator/run_headless.py" -- --new --workers 4
+./blender-5.1.1-linux-x64/blender -c gaze_dataset scenes/Ada/ada.blend --new --workers 4
 ```
 
 Choose `--workers` from the number of cores (`nproc`) and the available memory (`free -m`), counting about 0.5 GB per worker with a MetaHuman; a warning is printed if they may not fit. The output should include:
@@ -353,7 +382,7 @@ Copy the result back with `scp`, for example:
 scp -r user@server:/home/gaze/scenes/Ada/Results ./
 ```
 
-For long runs, see [Long runs on a server](#long-runs-on-a-server).
+For long runs, see [Long runs on a server](#long-runs-on-a-server). To type `blender` instead of `./blender-5.1.1-linux-x64/blender`, see [A short `blender` command](#a-short-blender-command).
 
 ### Moving a MetaHuman scene to another machine
 

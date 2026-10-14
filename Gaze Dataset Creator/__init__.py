@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Gaze Dataset Creator",
     "author": "Thomas Agostinelli",
-    "version": (4, 0, 0),
+    "version": (4, 1, 0),
     "blender": (5, 1, 1),
     "location": "View3D > Sidebar > Character Setup",
     "description": "Setup character, camera, and run dataset generation",
@@ -655,14 +655,31 @@ def _stop_workers_on_exit():
         controller.request_stop()
 
 
+def _run_command(argv):
+    """`blender -c gaze_dataset file.blend --new ...` (see gaze_headless.py). Blender passes every
+    argument after the command name, with no '--', runs it in background mode and exits with the
+    returned code; an exception exits with 1."""
+    import gaze_headless
+    return gaze_headless.run(argv, open_blend=True, prog=f"blender -c {gaze_headless.COMMAND}")
+
+
+# Handles returned by bpy.utils.register_cli_command, for unregister()
+_cli_commands = []
+
+
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.cs_props = bpy.props.PointerProperty(type=CSProperties)
     atexit.register(_stop_workers_on_exit)
+    import gaze_headless
+    _cli_commands.append(bpy.utils.register_cli_command(gaze_headless.COMMAND, _run_command))
 
 
 def unregister():
+    for handle in _cli_commands:
+        bpy.utils.unregister_cli_command(handle)
+    _cli_commands.clear()
     _stop_workers_on_exit()
     atexit.unregister(_stop_workers_on_exit)
     if bpy.app.timers.is_registered(_poll_generation):
